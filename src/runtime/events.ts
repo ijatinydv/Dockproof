@@ -1,4 +1,10 @@
+import type { Classification } from '../agents/classifier.ts'
+import type { DiscoveryDecision, DiscoveryRequest } from '../network/discovery.ts'
 import type { Assignment, GateDecision } from '../network/identity.ts'
+import type { AuthenticatedOutcome } from '../network/reputation.ts'
+
+export type ActiveStep = 'created' | 'classifying' | 'finding-checker' | 'pricing' | 'finding-writer' | 'drafting'
+export type TerminalState = 'completed' | 'stopped' | 'rejected' | 'review' | 'failed'
 
 interface SubmissionEvent {
   readonly kind: 'submission'
@@ -8,6 +14,39 @@ interface SubmissionEvent {
 }
 
 export type RunEventData = SubmissionEvent
+  | { readonly kind: 'stage'; readonly stepId: ActiveStep }
+  | { readonly kind: 'assignment'; readonly stepId: ActiveStep; readonly assignment: Assignment }
+  | { readonly kind: 'classification'; readonly stepId: 'classifying'; readonly classification: Classification }
+  | {
+    readonly kind: 'discovery'
+    readonly stepId: 'finding-checker' | 'finding-writer'
+    readonly request: DiscoveryRequest
+    readonly decision: DiscoveryDecision
+  }
+  | {
+    readonly kind: 'verification'
+    readonly stepId: 'pricing' | 'drafting'
+    readonly actorId: string
+    readonly decision: 'verified' | 'review' | 'rejected'
+    readonly reason: string
+    readonly evidenceReferences: readonly string[]
+  }
+  | {
+    readonly kind: 'contribution'
+    readonly stepId: string
+    readonly actorId: string
+    readonly evidenceReferences: readonly string[]
+  }
+  | {
+    readonly kind: 'reputation'
+    readonly stepId: string
+    readonly outcome: AuthenticatedOutcome
+    readonly before: number
+    readonly after: number
+    readonly scoreChange: number
+    readonly evidenceReferences: readonly string[]
+  }
+  | { readonly kind: 'terminal'; readonly stepId: ActiveStep; readonly state: TerminalState; readonly reason: string }
 
 export type RunEvent = RunEventData & { readonly runId: string; readonly sequence: number }
 

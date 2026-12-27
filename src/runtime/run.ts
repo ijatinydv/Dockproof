@@ -1,0 +1,223 @@
+import { trainingNotes } from '../../fixtures/notes.ts'
+import { checkInvoice, createCheckerInput } from '../agents/checker.ts'
+import { trainServiceClassifier } from '../agents/classifier.ts'
+import type { ServiceClassifier } from '../agents/classifier.ts'
+import { dispatchChecker, dispatchWriter } from '../agents/dispatcher.ts'
+import { writeDraft } from '../agents/writer.ts'
+import type { DraftProposal } from '../audit/draft.ts'
+import type { InvoiceCase } from '../audit/invoice.ts'
+import type { VerifiedQuote } from '../audit/quote.ts'
+import { verifyDraft, verifyQuote } from '../audit/verify.ts'
+import { discover } from '../network/discovery.ts'
+import { openAssignment } from '../network/identity.ts'
+import type { Assignment, Submission } from '../network/identity.ts'
+import { demoProfiles, getProfile } from '../network/profiles.ts'
+import type { ProfileDirectory, Skill } from '../network/profiles.ts'
+import { applyReputationOutcome, createReputationState, getSkillReputation } from '../network/reputation.ts'
+import type { ReputationScores, SkillReputation } from '../network/reputation.ts'
+import { createRunEventLog } from './events.ts'
+import type { ActiveStep, RunEvent, RunEventLog, TerminalState } from './events.ts'
+
+export type RunResult =
+  | { readonly state: 'completed'; readonly reason: string; readonly quote: VerifiedQuote; readonly draft: DraftProposal }
+  | { readonly state: 'review'; readonly reason: string; readonly quote?: VerifiedQuote; readonly draft?: DraftProposal }
+  | { readonly state: 'stopped' | 'rejected' | 'failed'; readonly reason: string }
+
+export interface RunSnapshot {
+  readonly id: string
+  readonly invoiceId: string
+  readonly policyVersion: string
+  readonly state: ActiveStep | TerminalState
+  readonly events: readonly RunEvent[]
+  readonly result?: RunResult
+}
+
+export interface RunHandle {
+  readonly inspect: () => RunSnapshot
+  readonly completion: Promise<RunSnapshot>
+}
+
+export interface AuditSession {
+  readonly start: (input: InvoiceCase) => RunHandle
+  readonly getReputation: (actorId: string, skill: Skill) => SkillReputation
+}
+
+interface Contribution {
+  readonly assignment: Assignment
+  readonly evidenceReferences: readonly string[]
+}
+
+interface Run {
+  readonly id: string
+  readonly input: InvoiceCase
+  readonly profiles: ProfileDirectory
+  readonly startingScores: ReputationScores
+  readonly events: RunEventLog
+  readonly contributions: Contribution[]
+  step: ActiveStep
+  result?: RunResult
+}
+
+type RecordScore = (contribution: Contribution, kind: 'false-submission' | 'verified-at-completion') => void
+
+const policyVersion = '1'
+const dispatcherId = 'piper'
+
+function snapshot(run: Run): RunSnapshot {
+  return {
+    id: run.id,
+    invoiceId: run.input.evidence.invoice.id,
+    policyVersion,
+    state: run.result?.state ?? run.step,
+    events: run.events.read(),
+    result: structuredClone(run.result),
+  }
+}
+
+function invoke<Payload>(
+  run: Run,
+  actorId: string,
+  scope: Pick<Assignment, 'action' | 'skill'>,
+  agent: () => Payload,
+): { readonly submission: Submission<Payload>; readonly assignment: Assignment } {
+  const stepId = run.step
+  const assignment: Assignment = { runId: run.id, stepId, actorId, ...scope }
+  run.events.append({ kind: 'assignment', stepId, assignment })
+  const bind = openAssignment(run.profiles, assignment, () => run.result === undefined && run.step === stepId,
+    (claim, decision) => run.events.append({ kind: 'submission', stepId, claim, decision }))
+  const submit = bind(actorId)
+  return { submission: submit({ claim: assignment, payload: agent() }), assignment }
+}
+
+function recordContribution(run: Run, assignment: Assignment, evidenceReferences: readonly string[]): void {
+  run.contributions.push({ assignment, evidenceReferences })
+  run.events.append({
+    kind: 'contribution', stepId: assignment.stepId, actorId: assignment.actorId, evidenceReferences,
+  })
+}
+
+function* audit(run: Run, model: ServiceClassifier, recordScore: RecordScore): Generator<ActiveStep, RunResult, void> {
+  yield 'created'
+  yield 'classifying'
+  const dispatch = invoke(run, dispatcherId, { action: 'discover', skill: 'dispatch' },
+    () => dispatchChecker(model, run.input.note))
+  if (dispatch.submission.kind === 'rejected') return { state: 'rejected', reason: dispatch.submission.reason }
+  const classification = dispatch.submission.payload
+  run.events.append({ kind: 'classification', stepId: 'classifying', classification: classification.classification })
+  if (classification.kind === 'abstain') return { state: 'review', reason: classification.classification.reason }
+
+  yield 'finding-checker'
+  const request = classification.request
+  const service = classification.classification.service
+  if (request.requesterId !== dispatcherId || request.skill !== service || request.requiredAction !== 'check-rate') {
+    return { state: 'rejected', reason: 'wrong-checker-request' }
+  }
+  const checkers = discover(run.profiles, run.startingScores, request)
+  run.events.append({ kind: 'discovery', stepId: 'finding-checker', request, decision: checkers })
+  if (checkers.kind === 'no-match') return { state: 'failed', reason: 'no-checker' }
+
+  yield 'pricing'
+  const evidence = run.input.evidence
+  const checker = getProfile(run.profiles, checkers.winner.id)
+  const priced = invoke(run, checker.id, { action: 'check-rate', skill: service },
+    () => checkInvoice(checker, createCheckerInput(evidence, service)))
+  if (priced.submission.kind === 'rejected') return { state: 'rejected', reason: priced.submission.reason }
+  const proposed = priced.submission.payload
+  const quoteVerification = proposed !== undefined && proposed.service !== service
+    ? { kind: 'rejected', reason: 'wrong-service' } as const
+    : verifyQuote(evidence, proposed)
+  if (quoteVerification.kind !== 'verified') {
+    const evidenceReferences = Object.values(proposed?.references ?? {})
+    const classifierMismatch = quoteVerification.reason === 'wrong-service' && proposed?.service === service
+    const decision = classifierMismatch ? 'review' : quoteVerification.kind
+    run.events.append({
+      kind: 'verification', stepId: 'pricing', actorId: checker.id, decision,
+      reason: quoteVerification.reason, evidenceReferences,
+    })
+    if (decision === 'rejected' && proposed !== undefined) {
+      recordScore({ assignment: priced.assignment, evidenceReferences }, 'false-submission')
+    }
+    return { state: decision, reason: quoteVerification.reason }
+  }
+  const quote = quoteVerification.quote
+  const evidenceReferences = Object.values(quote.references)
+  run.events.append({
+    kind: 'verification', stepId: 'pricing', actorId: checker.id, decision: 'verified',
+    reason: 'quote-matches-sources', evidenceReferences,
+  })
+  recordContribution(run, dispatch.assignment, [quote.references.serviceRecord])
+  recordContribution(run, priced.assignment, evidenceReferences)
+
+  yield 'finding-writer'
+  const writerDispatch = invoke(run, dispatcherId, { action: 'discover', skill: 'dispatch' },
+    () => dispatchWriter(quoteVerification))
+  if (writerDispatch.submission.kind === 'rejected') {
+    return { state: 'rejected', reason: writerDispatch.submission.reason }
+  }
+  const writerRequest = writerDispatch.submission.payload
+  if (writerRequest?.requesterId !== dispatcherId || writerRequest.requiredAction !== 'write-draft'
+    || writerRequest.skill !== 'draft') return { state: 'rejected', reason: 'wrong-writer-request' }
+  const writers = discover(run.profiles, run.startingScores, writerRequest)
+  run.events.append({ kind: 'discovery', stepId: 'finding-writer', request: writerRequest, decision: writers })
+  if (writers.kind === 'no-match') return { state: 'failed', reason: 'no-writer' }
+
+  yield 'drafting'
+  const drafted = invoke(run, writers.winner.id, { action: 'write-draft', skill: 'draft' }, () => writeDraft(quote))
+  if (drafted.submission.kind === 'rejected') return { state: 'rejected', reason: drafted.submission.reason }
+  const writing = drafted.submission.payload
+  const draftVerification = verifyDraft(quote, writing.kind === 'proposed' ? writing.draft : undefined)
+  run.events.append({
+    kind: 'verification', stepId: 'drafting', actorId: writers.winner.id, decision: draftVerification.kind,
+    reason: draftVerification.kind === 'verified' ? 'draft-matches-quote' : draftVerification.reason, evidenceReferences,
+  })
+  if (draftVerification.kind === 'rejected') {
+    if (writing.kind === 'proposed') recordScore({ assignment: drafted.assignment, evidenceReferences }, 'false-submission')
+    return { state: 'rejected', reason: draftVerification.reason }
+  }
+  recordContribution(run, drafted.assignment, evidenceReferences)
+  const draft = draftVerification.draft
+  if (quote.disposition === 'review') return { state: 'review', reason: 'underbilled', quote, draft }
+  return { state: 'completed', reason: quote.disposition, quote, draft }
+}
+
+export function createAuditSession(profiles: ProfileDirectory = demoProfiles): AuditSession {
+  const model = trainServiceClassifier(trainingNotes)
+  let reputation = createReputationState()
+  let nextRun = 1
+
+  function start(input: InvoiceCase): RunHandle {
+    const id = `run-${nextRun++}`
+    const run: Run = {
+      id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
+      events: createRunEventLog(id), contributions: [], step: 'created',
+    }
+    const recordScore: RecordScore = ({ assignment, evidenceReferences }, kind) => {
+      const { actorId, runId, stepId, skill } = assignment
+      const outcome = { kind, actorId, runId, stepId, skill }
+      const update = applyReputationOutcome(reputation, outcome)
+      if (update.kind !== 'applied') return
+      run.events.append({
+        kind: 'reputation', stepId, outcome, before: update.before.score, after: update.after.score,
+        scoreChange: update.scoreChange, evidenceReferences,
+      })
+      reputation = update.state
+    }
+    const workflow = audit(run, model, recordScore)
+    let progress = workflow.next()
+    while (!progress.done) {
+      run.step = progress.value
+      run.events.append({ kind: 'stage', stepId: run.step })
+      progress = workflow.next()
+    }
+    run.result = progress.value
+    if (run.result.state === 'completed') {
+      for (const contribution of run.contributions) recordScore(contribution, 'verified-at-completion')
+    }
+    run.events.append({
+      kind: 'terminal', stepId: run.step, state: run.result.state, reason: run.result.reason,
+    })
+    return { inspect: () => snapshot(run), completion: Promise.resolve(snapshot(run)) }
+  }
+
+  return { start, getReputation: (actorId, skill) => ({ ...getSkillReputation(reputation.scores, actorId, skill) }) }
+}

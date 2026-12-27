@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { dp104, missingSource, underbill } from '../fixtures/invoices.ts'
+import { createAuditSession } from '../src/runtime/run.ts'
+
+test('a clean audit gates both discovery requests, verifies the draft and rewards three actors once', async () => {
+  const session = createAuditSession()
+  const run = await session.start(dp104).completion
+  assert.equal(run.result?.state, 'completed')
+  assert.equal(run.result.quote.deltaCents, 5_000)
+  assert.match(run.result.draft.text, /\$50\.00/)
+  assert.match(run.result.draft.text, /DP-104\/1.*\nService record SERVICE-104/)
+
+  const submissions = run.events.filter((event) => event.kind === 'submission')
+  assert.deepEqual(submissions.map((event) => [event.stepId, event.decision.authenticatedActorId, event.decision.kind]), [
+    ['classifying', 'piper', 'accepted'],
+    ['pricing', 'gauge', 'accepted'],
+    ['finding-writer', 'piper', 'accepted'],
+    ['drafting', 'folio', 'accepted'],
+  ])
+  const search = run.events.filter((event) => event.kind === 'discovery')
+  assert.deepEqual(search.map((event) => event.request.requiredAction), ['check-rate', 'write-draft'])
+  assert.deepEqual(search[0]?.decision.candidates.map(({ id }) => id), ['gauge', 'spare'])
+  assert.ok(search[0]?.decision.exclusions.some(({ id, reason }) => id === 'piper' && reason === 'self'))
+
+  const rewards = run.events.filter((event) => event.kind === 'reputation')
+  assert.deepEqual(rewards.map(({ outcome, before, after }) => [outcome.actorId, outcome.skill, before, after]), [
+    ['piper', 'dispatch', 50, 54], ['gauge', 'expedited', 50, 54], ['folio', 'draft', 50, 54],
+  ])
+  assert.equal(run.events.filter((event) => event.kind === 'terminal').length, 1)
+  assert.equal(run.events.at(-1)?.kind, 'terminal')
+  assert.deepEqual(run.events.map((event) => event.sequence), run.events.map((_, index) => index + 1))
+  assert.deepEqual(session.getReputation('gauge', 'standard'), { score: 50, verifiedCompletions: 0 })
+})
+
+test('a subsequent audit sees the session scores and earns its own rewards', async () => {
+  const session = createAuditSession()
+  await session.start(dp104).completion
+  const second = await session.start(dp104).completion
+  const selection = second.events.find((event) => event.kind === 'discovery')
+  assert.equal(selection?.decision.kind, 'selected')
+  assert.equal(selection.decision.winner.score, 54)
+  assert.deepEqual(session.getReputation('gauge', 'expedited'), { score: 58, verifiedCompletions: 2 })
+})
+
+test('missing sources and underbilling go to review without completion rewards', async () => {
+  const session = createAuditSession()
+  const missing = await session.start(missingSource).completion
+  assert.deepEqual(missing.result, { state: 'review', reason: 'missing-service-record' })
+  assert.equal(missing.events.some((event) => event.kind === 'stage' && event.stepId === 'finding-writer'), false)
+
+  const short = await session.start(underbill).completion
+  assert.equal(short.result?.state, 'review')
+  assert.equal(short.result.draft?.format, 'underbill-review')
+  assert.equal(short.events.some((event) => event.kind === 'reputation'), false)
+  assert.equal(session.getReputation('gauge', 'expedited').score, 50)
+})
