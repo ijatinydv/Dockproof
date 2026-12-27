@@ -65,6 +65,6 @@ Each command starts with a fresh session at 50 points per skill. The three requi
 - [Product and judging plan](docs/brief.md) maps the brief to observable behavior.
 - [Desk design](docs/experience.md) defines interaction, layout and accessibility.
 - [Code tour](docs/code-tour.md) maps likely live changes to files and tests.
-- [Demo runbook](docs/demo.md) and [one-page draft](docs/submission.md) are the release checklist and submission starting point.
+- [One-page submission](docs/Dockproof.pdf) · [AI log](docs/ai-log.md) · [Demo script](docs/demo.md)
 
 Use invented accounts and data only. Keep every action inside the simulation. No real payments, outreach, public posting, or credentials in the repository.
