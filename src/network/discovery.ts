@@ -22,6 +22,7 @@ interface Exclusion extends Candidate {
 }
 
 interface DecisionDetails {
+  readonly minimumScore: number
   readonly candidates: readonly Candidate[]
   readonly exclusions: readonly Exclusion[]
 }
@@ -78,6 +79,6 @@ export function discover(
   candidates.sort(compareCandidates)
   const winner = candidates[0]
   return winner === undefined
-    ? { kind: 'no-match', candidates, exclusions }
-    : { kind: 'selected', winner, candidates, exclusions }
+    ? { kind: 'no-match', minimumScore, candidates, exclusions }
+    : { kind: 'selected', minimumScore, winner, candidates, exclusions }
 }

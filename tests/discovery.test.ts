@@ -60,6 +60,7 @@ test('discovery explains each excluded profile and admits a score of 40', () => 
 
   const decision = discover(directory, scores, standardCheck)
 
+  assert.equal(decision.minimumScore, 40)
   assert.equal(decision.kind, 'selected')
   assert.equal(decision.winner.id, 'spare')
   assert.deepEqual(decision.candidates, [{ id: 'spare', score: 40, verifiedCompletions: 0 }])

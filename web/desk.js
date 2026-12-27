@@ -10,7 +10,7 @@ const states = {
 }
 const reasons = {
   self: 'Requester', 'wrong-skill': 'Skill mismatch', 'same-owner': 'Same owner',
-  'permission-denied': 'Permission denied', disabled: 'Disabled', 'below-floor': 'Below 40-point floor',
+  'permission-denied': 'Permission denied', disabled: 'Disabled',
   'no-checker': 'No checker qualified', 'no-writer': 'No writer qualified',
   'no-alternative-checker': 'No other checker qualified on the original scores',
   'original-checker': 'Original checker excluded for comparison',
@@ -150,6 +150,11 @@ function orderingReason(candidate, winner) {
   return 'Agent ID tie-break'
 }
 
+function candidateReason(candidate, decision) {
+  if (candidate.reason === 'below-floor') return `Below ${decision.minimumScore}-point floor`
+  return candidate.reason ? describe(candidate.reason) : orderingReason(candidate, decision.winner)
+}
+
 function candidateTable(decision, skill) {
   const table = node('table', undefined, 'event-table')
   const headings = node('tr')
@@ -168,7 +173,7 @@ function candidateTable(decision, skill) {
     const score = row.insertCell()
     score.textContent = candidate.score
     score.title = `${skill} · ${candidate.verifiedCompletions} verified jobs`
-    row.insertCell().textContent = candidate.reason ? describe(candidate.reason) : orderingReason(candidate, decision.winner)
+    row.insertCell().textContent = candidateReason(candidate, decision)
   }
   return table
 }
@@ -263,10 +268,9 @@ function eligibility(side) {
   if (!side.discovery) return document.createTextNode('—')
   const details = node('details')
   const list = node('ul')
-  const { candidates, exclusions, winner } = side.discovery
+  const { candidates, exclusions } = side.discovery
   for (const candidate of [...candidates, ...exclusions]) {
-    const reason = candidate.reason ? describe(candidate.reason) : orderingReason(candidate, winner)
-    list.append(node('li', `${profileName(candidate.id)} · ${candidate.score} · ${reason}`))
+    list.append(node('li', `${profileName(candidate.id)} · ${candidate.score} · ${candidateReason(candidate, side.discovery)}`))
   }
   details.append(node('summary', 'Why this choice'), list)
   return details
