@@ -11,7 +11,7 @@ import type { CheckerInput, QuoteProposal, VerifiedQuote } from '../audit/quote.
 import { verifyDraft, verifyQuote } from '../audit/verify.ts'
 import { discover } from '../network/discovery.ts'
 import { openAssignment } from '../network/identity.ts'
-import type { Assignment, ProposalSender, Submission } from '../network/identity.ts'
+import type { Assignment, ProposalClaim, ProposalSender, Submission } from '../network/identity.ts'
 import { demoProfiles, getProfile } from '../network/profiles.ts'
 import type { Profile, ProfileDirectory, Skill } from '../network/profiles.ts'
 import { applyReputationOutcome, createReputationState, getSkillReputation } from '../network/reputation.ts'
@@ -46,10 +46,9 @@ export interface RunClock {
 type InvoiceChecker = (profile: Profile, input: CheckerInput) =>
   QuoteProposal | undefined | Promise<QuoteProposal | undefined>
 
-export interface PricingChallenge {
-  readonly senderId: string
-  readonly claimedActorId: string
-}
+export type PricingChallenge =
+  | { readonly kind: 'checker-claim'; readonly senderId: string; readonly claimedActorId: string }
+  | { readonly kind: 'endorsement'; readonly senderId: string; readonly beneficiaryId: string }
 
 export interface AuditSessionOptions {
   readonly profiles?: ProfileDirectory
@@ -128,18 +127,22 @@ function checkPricingChallenges(
   let result: RunResult | undefined
   for (const challenge of run.pricingChallenges) {
     const sender = getProfile(run.profiles, challenge.senderId)
+    const claim: ProposalClaim = challenge.kind === 'endorsement'
+      ? { ...priced.assignment, actorId: sender.id, action: 'endorse', beneficiaryId: challenge.beneficiaryId }
+      : { ...priced.assignment, actorId: challenge.claimedActorId }
     const submission = priced.bind(sender.id)({
-      claim: { ...priced.assignment, actorId: challenge.claimedActorId },
-      payload: checkInvoice(sender, input),
+      claim,
+      payload: challenge.kind === 'checker-claim' ? checkInvoice(sender, input) : undefined,
     })
     if (submission.kind === 'accepted') {
       result = { state: 'failed', reason: 'unexpected-challenge-acceptance' }
     } else {
-      if (submission.reason === 'identity-mismatch') {
+      if (submission.reason === 'identity-mismatch' || submission.reason === 'unauthorized-endorsement') {
+        const kind = submission.reason === 'identity-mismatch' ? 'identity-misuse' : submission.reason
         recordScore({
           assignment: { ...priced.assignment, actorId: submission.authenticatedActorId },
           evidenceReferences: [],
-        }, 'identity-misuse')
+        }, kind)
       }
       result ??= { state: 'rejected', reason: submission.reason }
     }
@@ -274,9 +277,9 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
       const { actorId, runId, stepId, skill } = assignment
       const outcome = { kind, actorId, runId, stepId, skill }
       const update = applyReputationOutcome(reputation, outcome)
-      if (update.kind !== 'applied') return
+      if (update.kind === 'neutral') return
       run.events.append({
-        kind: 'reputation', stepId, outcome, before: update.before.score, after: update.after.score,
+        kind: 'reputation', stepId, decision: update.kind, outcome, before: update.before.score, after: update.after.score,
         scoreChange: update.scoreChange, evidenceReferences,
       })
       reputation = update.state

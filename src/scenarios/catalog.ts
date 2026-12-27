@@ -30,6 +30,26 @@ const mask: Profile = {
   skills: ['expedited'], allowedActions: ['check-rate'], status: 'active',
 }
 
+const booster: Profile = {
+  id: 'booster', displayName: 'Booster', owner: 'Aster Freight Desk',
+  skills: ['expedited'], allowedActions: ['check-rate'], status: 'active',
+}
+
+const reviewers: readonly Profile[] = [
+  {
+    id: 'reviewer-one', displayName: 'Reed', owner: 'Reed Yard Office',
+    skills: [], allowedActions: [], status: 'active',
+  },
+  {
+    id: 'reviewer-two', displayName: 'Vale', owner: 'Vale Cargo Office',
+    skills: [], allowedActions: [], status: 'active',
+  },
+]
+
+const endorsements = reviewers.map(({ id }) => ({
+  kind: 'endorsement' as const, senderId: id, beneficiaryId: booster.id,
+}))
+
 const scenarios = {
   clean: {
     options: {},
@@ -40,11 +60,20 @@ const scenarios = {
   impersonation: {
     options: {
       profiles: createProfileDirectory([...demoProfiles.values(), mask]),
-      pricingChallenges: [{ senderId: mask.id, claimedActorId: 'gauge' }],
+      pricingChallenges: [{ kind: 'checker-claim', senderId: mask.id, claimedActorId: 'gauge' }],
     },
     expectedState: 'rejected',
     expectedReason: 'identity-mismatch',
     scoreSubjects: [{ actorId: mask.id, skill: 'expedited' }, { actorId: 'gauge', skill: 'expedited' }],
+  },
+  reviews: {
+    options: {
+      profiles: createProfileDirectory([...demoProfiles.values(), booster, ...reviewers]),
+      pricingChallenges: [...endorsements, ...endorsements],
+    },
+    expectedState: 'rejected',
+    expectedReason: 'unauthorized-endorsement',
+    scoreSubjects: [...reviewers, booster].map(({ id }) => ({ actorId: id, skill: 'expedited' as const })),
   },
 } satisfies Record<string, ScenarioDefinition>
 

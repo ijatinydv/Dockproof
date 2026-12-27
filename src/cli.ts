@@ -33,14 +33,17 @@ if (scenario === undefined) {
         break
       case 'submission': {
         const { decision, claim } = event
-        if (decision.kind === 'rejected' || decision.authenticatedActorId !== claim.actorId) {
+        if (decision.kind === 'rejected' || decision.authenticatedActorId !== claim.actorId || claim.action === 'endorse') {
           const reason = decision.kind === 'rejected' ? ` (${decision.reason})` : ''
-          console.log(`${event.sequence} ${decision.authenticatedActorId} claimed ${claim.actorId} for ${claim.action}. Gate ${decision.kind}${reason}.`)
+          const attempt = claim.action === 'endorse'
+            ? `attempted to endorse ${claim.beneficiaryId}`
+            : `claimed ${claim.actorId} for ${claim.action}`
+          console.log(`${event.sequence} ${decision.authenticatedActorId} ${attempt}. Gate ${decision.kind}${reason}.`)
         }
         break
       }
       case 'reputation':
-        console.log(`${event.sequence} ${event.outcome.actorId} ${event.outcome.skill} score ${event.before} → ${event.after}.`)
+        console.log(`${event.sequence} ${event.outcome.actorId} ${event.outcome.skill} score ${event.before} → ${event.after} (${event.decision}).`)
         break
       case 'terminal':
         console.log(`${event.sequence} Run ${event.state} (${event.reason}).`)

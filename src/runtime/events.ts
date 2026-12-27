@@ -1,6 +1,6 @@
 import type { Classification } from '../agents/classifier.ts'
 import type { DiscoveryDecision, DiscoveryRequest } from '../network/discovery.ts'
-import type { Assignment, GateDecision } from '../network/identity.ts'
+import type { Assignment, GateDecision, ProposalClaim } from '../network/identity.ts'
 import type { AuthenticatedOutcome } from '../network/reputation.ts'
 
 export type ActiveStep = 'created' | 'classifying' | 'finding-checker' | 'pricing' | 'finding-writer' | 'drafting'
@@ -9,7 +9,7 @@ export type TerminalState = 'completed' | 'stopped' | 'rejected' | 'review' | 'f
 interface SubmissionEvent {
   readonly kind: 'submission'
   readonly stepId: string
-  readonly claim: Assignment
+  readonly claim: ProposalClaim
   readonly decision: GateDecision
 }
 
@@ -40,6 +40,7 @@ export type RunEventData = SubmissionEvent
   | {
     readonly kind: 'reputation'
     readonly stepId: string
+    readonly decision: 'applied' | 'duplicate'
     readonly outcome: AuthenticatedOutcome
     readonly before: number
     readonly after: number

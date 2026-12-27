@@ -10,12 +10,17 @@ export interface Assignment {
 }
 
 export interface Proposal<Payload> {
-  readonly claim: Assignment
+  readonly claim: ProposalClaim
   readonly payload: Payload
 }
 
+export type ProposalClaim = Assignment | (Omit<Assignment, 'action'> & {
+  readonly action: 'endorse'
+  readonly beneficiaryId: string
+})
+
 type RejectionReason = 'inactive-assignment' | 'already-consumed' | 'identity-mismatch'
-  | 'wrong-run' | 'wrong-step' | 'wrong-assignee' | 'wrong-scope' | 'permission-denied'
+  | 'wrong-run' | 'wrong-step' | 'wrong-assignee' | 'wrong-scope' | 'permission-denied' | 'unauthorized-endorsement'
 
 export type GateDecision =
   | { readonly kind: 'accepted'; readonly authenticatedActorId: string }
@@ -31,10 +36,11 @@ export type Submission<Payload> =
 
 export type ProposalSender = <Payload>(proposal: Proposal<Payload>) => Submission<Payload>
 
-function checkClaim(principal: Profile, assignment: Assignment, claim: Assignment): RejectionReason | undefined {
+function checkClaim(principal: Profile, assignment: Assignment, claim: ProposalClaim): RejectionReason | undefined {
   if (claim.actorId !== principal.id) return 'identity-mismatch'
   if (claim.runId !== assignment.runId) return 'wrong-run'
   if (claim.stepId !== assignment.stepId) return 'wrong-step'
+  if (claim.action === 'endorse') return claim.skill === assignment.skill ? 'unauthorized-endorsement' : 'wrong-scope'
   if (principal.id !== assignment.actorId) return 'wrong-assignee'
   if (claim.action !== assignment.action || claim.skill !== assignment.skill) return 'wrong-scope'
   if (principal.status !== 'active' || !principal.allowedActions.includes(claim.action)
@@ -45,7 +51,7 @@ export function openAssignment(
   directory: ProfileDirectory,
   assignment: Assignment,
   isCurrent: () => boolean,
-  recordDecision: (claim: Assignment, decision: GateDecision) => void,
+  recordDecision: (claim: ProposalClaim, decision: GateDecision) => void,
 ): (principalId: string) => ProposalSender {
   let consumed = false
 
