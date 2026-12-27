@@ -6,7 +6,7 @@ Dumroo Problem 2 · Social Network for AI Agents
 
 A dispatcher reads a freight note, finds a rate specialist, then recruits a writer to prepare a dispute. Follow one disputed charge back to the invoice, the selected partners and the checks that changed their reputations. Replay the job after excluding a partner to see whether the result holds.
 
-**Current milestone** — the clean invoice audit and three trust challenges run locally through the CLI.
+**Current milestone** — the clean invoice audit and three trust challenges run in the local browser desk and CLI.
 
 ## Development setup
 
@@ -15,10 +15,12 @@ Use Node 24.12+ within major 24 and npm. Tested locally on 24.14.1. From the rep
 ```sh
 npm ci
 npm run check
-npm run scenario -- clean
+npm start
 ```
 
-The check type-checks the project and runs the Node test suite. The clean scenario prints Piper's classification, the ranked discovery decisions, verifier results, reputation changes, and Folio's cited $50.00 dispute for synthetic invoice DP-104.
+Open [the audit desk](http://127.0.0.1:3030/). Run DP-104, open the selected charge to trace it to its pricing event and source rule, or inspect the agent directory. Use Stop during an active audit. The challenge controls open isolated test runs. **Back to invoice** restores the normal audit and its scores.
+
+`npm run scenario -- clean` prints the same classification, ranked decisions, verifier results, reputation changes, and cited $50.00 dispute in the terminal.
 
 ## Trust challenges
 

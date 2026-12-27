@@ -13,6 +13,14 @@ interface ProfileView extends Profile {
 interface RunView extends RunSnapshot {
   readonly scenario: string
   readonly profiles: readonly ProfileView[]
+  readonly scoreChanges: readonly ScoreChange[]
+}
+
+interface ScoreChange {
+  readonly actorId: string
+  readonly skill: Skill
+  readonly before: number
+  readonly after: number
 }
 
 interface StoredRun {
@@ -20,6 +28,7 @@ interface StoredRun {
   readonly handle: RunHandle
   readonly session: AuditSession
   readonly subjects: Scenario['scoreSubjects']
+  readonly startingScores: readonly Omit<ScoreChange, 'after'>[]
 }
 
 interface DeskView {
@@ -66,6 +75,9 @@ function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
     scenario: run.key,
     events: snapshot.events.filter(({ sequence }) => sequence > after),
     profiles: viewProfiles(run.session, run.subjects),
+    scoreChanges: run.startingScores.map(({ actorId, skill, before }) => ({
+      actorId, skill, before, after: run.session.getReputation(actorId, skill).score,
+    })),
   }
 }
 
@@ -101,10 +113,14 @@ export function createDeskSession(clock: RunClock): DeskSession {
     if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
     const scenario = key === 'clean' ? undefined : createScenario(key, runtimeOptions)
     const session = scenario?.session ?? clean
+    const subjects = scenario?.scoreSubjects ?? []
+    const startingScores = subjects.map(({ actorId, skill }) => ({
+      actorId, skill, before: session.getReputation(actorId, skill).score,
+    }))
     const handle = session.start(scenario?.input ?? dp104)
     const { id } = handle.inspect()
     activeRunId = id
-    runs.set(id, { key, handle, session, subjects: scenario?.scoreSubjects ?? [] })
+    runs.set(id, { key, handle, session, subjects, startingScores })
     void handle.completion.then(() => {
       if (activeRunId === id) activeRunId = null
       if (runs.size > historyLimit) {

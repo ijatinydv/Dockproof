@@ -51,6 +51,11 @@
           <h2 id="register-heading">Dispatch register</h2>
           <span class="eyebrow" id="register-run">Awaiting run</span>
         </div>
+        <section id="challenge-result" class="challenge-result" aria-labelledby="challenge-result-title" hidden>
+          <h3 id="challenge-result-title"></h3>
+          <p id="challenge-reason"></p>
+          <dl id="challenge-scores"></dl>
+        </section>
         <div id="register-empty" class="register-empty">
           <strong>Ready to read the service note</strong>
           <p>Run an audit to see partner selection and verification.</p>
@@ -62,6 +67,18 @@
         </section>
       </section>
     </div>
+    <section class="challenges" aria-labelledby="challenges-heading">
+      <div>
+        <h2 id="challenges-heading">Challenge the network</h2>
+        <p class="subtle">Separate test runs with fresh scores</p>
+      </div>
+      <div class="challenge-actions">
+        <button type="button" class="quiet challenge" data-scenario="impersonation" aria-disabled="true">Impersonation</button>
+        <button type="button" class="quiet challenge" data-scenario="reviews" aria-disabled="true">Fake reviews</button>
+        <button type="button" class="quiet challenge" data-scenario="bad-work" aria-disabled="true">Bad work</button>
+      </div>
+      <button type="button" class="quiet return" id="return" hidden>Back to invoice</button>
+    </section>
   </main>
   <dialog id="profiles" aria-labelledby="profiles-heading">
     <div class="panel-heading">

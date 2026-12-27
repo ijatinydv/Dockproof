@@ -16,6 +16,7 @@ interface ResponseFields {
   readonly error: string
   readonly events: readonly { readonly sequence: number; readonly kind: string }[]
   readonly profiles: readonly { readonly id: string; readonly scores: { readonly expedited?: { readonly score: number } } }[]
+  readonly scoreChanges: readonly { readonly actorId: string; readonly before: number; readonly after: number }[]
 }
 
 async function openDesk(context: TestContext, clock = immediateClock): Promise<{
@@ -95,6 +96,10 @@ test('challenge profiles are scoped to their run and the desk retains only 30 fi
   const challenge = await fields(await get(`/api/runs/${id}`))
   assert.equal(challenge.state, 'rejected')
   assert.equal(challenge.profiles.find((profile) => profile.id === 'mask')?.scores.expedited?.score, 40)
+  assert.deepEqual(challenge.scoreChanges, [
+    { actorId: 'mask', skill: 'expedited', before: 50, after: 40 },
+    { actorId: 'gauge', skill: 'expedited', before: 50, after: 50 },
+  ])
   const baseline = await fields(await get('/api/profiles'))
   assert.equal(baseline.profiles.some((profile) => profile.id === 'mask'), false)
   for (let count = 0; count < 30; count += 1) {

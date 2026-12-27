@@ -27,7 +27,7 @@ button:focus-visible, summary:focus-visible, a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled, button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .shell { width: min(1160px, calc(100% - 64px)); margin-inline: auto; }
 .masthead { border-top: 4px solid var(--accent); border-bottom: 1px solid var(--line); }
 .masthead-inner {
@@ -133,7 +133,7 @@ h2 { font: 400 1.48rem/1.2 var(--editorial); letter-spacing: -.025em; }
 .amount-link { font: inherit; }
 .sources { padding: 0 20px 8px; }
 .sources details + details { border-top: 1px solid var(--line); }
-summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
+summary { cursor: pointer; min-height: 44px; padding: 10px 0; scroll-margin-top: 68px; }
 .sources summary { color: var(--accent); font-weight: 650; }
 .sources details p { margin: 0 0 10px 16px; color: var(--muted); overflow-wrap: anywhere; }
 .register-empty { padding: 25px 20px 32px; color: var(--muted); }
@@ -157,6 +157,28 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; }
 .draft { padding: 18px 20px 22px; border-top: 1px solid var(--line); }
 .draft h3 { font: 400 1.3rem var(--editorial); margin-bottom: 10px; }
 #draft-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.challenges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 0 30px;
+  border-top: 1px solid var(--line);
+}
+.challenges p { font-size: .9rem; margin-top: 3px; }
+.challenge-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.challenge { border-color: var(--line); background: var(--paper); }
+.return { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+.challenge-result { border-bottom: 1px solid var(--line); background: var(--stock); padding: 14px 20px; }
+.challenge-result h3 { font-size: 1rem; }
+.challenge-result h3[data-verdict="blocked"] { color: var(--accent); }
+.challenge-result h3[data-verdict="accepted"] { color: var(--alert); }
+.challenge-result p { margin: 3px 0 7px; color: var(--muted); }
+#challenge-scores { margin: 0; }
+#challenge-scores > div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding: 5px 0; }
+#challenge-scores dd { margin: 0; flex-shrink: 0; }
+.score-loss { color: var(--alert); font-weight: 650; }
 dialog {
   width: min(560px, calc(100% - 32px));
   max-height: min(720px, calc(100% - 32px));
@@ -176,10 +198,22 @@ dialog::backdrop { background: rgb(24 38 34 / .45); }
 @media (prefers-reduced-motion: no-preference) {
   .sources details, .event { transition: background-color 150ms; }
 }
+@media (min-width: 760px) {
+  .running .run-controls {
+    position: fixed;
+    z-index: 1;
+    top: 84px;
+    right: max(32px, calc((100% - 1160px) / 2));
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+  }
+}
 @media (max-width: 759px) {
   .shell { width: calc(100% - 32px); }
   .masthead-inner { min-height: 64px; }
   .masthead nav { gap: 0; }
+  .masthead nav button { font-size: .875rem; white-space: nowrap; }
   .quiet { padding-inline: 8px; }
   .wordmark { font-size: 26px; }
   .run-header { display: contents; }
@@ -198,4 +232,6 @@ dialog::backdrop { background: rgb(24 38 34 / .45); }
   .panel-heading, .sources, .amounts, .event { padding-inline: 14px; }
   .register-empty, .draft { padding-inline: 14px; }
   .event-body { padding-left: 0; }
+  .challenge-result { padding-inline: 14px; }
+  .challenge-actions { gap: 6px; }
 }

@@ -2,6 +2,7 @@ const element = (id) => document.getElementById(id)
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const money = (cents) => currency.format(cents / 100)
 const activeStates = new Set(['created', 'classifying', 'finding-checker', 'pricing', 'finding-writer', 'drafting'])
+const challengeNames = { impersonation: 'Impersonation', reviews: 'Fake reviews', 'bad-work': 'Bad work' }
 const states = {
   created: 'Starting', classifying: 'Reading service note', 'finding-checker': 'Finding checker',
   pricing: 'Checking charges', 'finding-writer': 'Finding writer', drafting: 'Writing draft',
@@ -14,6 +15,7 @@ const reasons = {
   'identity-mismatch': 'Claimed identity differs from the sender',
   'unauthorized-endorsement': 'Peer endorsements are unauthorized',
   'wrong-amount': 'Submitted amounts disagree with the sources',
+  'unexpected-challenge-acceptance': 'The gate accepted an unauthorized attempt',
   'quote-matches-sources': 'Quote matches the invoice and rate sheet',
   'draft-matches-quote': 'Draft matches the verified quote',
   'operator-stop': 'Verified work stays in the register. Unfinished work and pending credit were discarded.',
@@ -27,10 +29,14 @@ let run
 let cursor = 0
 let quoted
 let pending = false
+let online = false
+let expiredNotice = ''
 let timer
 let generation = 0
 const sources = new Map()
 const runButton = element('run')
+const challengeButtons = [...document.querySelectorAll('[data-scenario]')]
+const disconnectMessage = 'Connection lost. Checking audit status…'
 
 function node(tag, text, className) {
   const result = document.createElement(tag)
@@ -40,11 +46,14 @@ function node(tag, text, className) {
 }
 
 async function request(path, command) {
-  const response = await fetch(path, command === undefined ? undefined : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
+  const response = await fetch(path, {
+    signal: AbortSignal.timeout(4_000),
+    ...(command === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
+    }),
   })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error)
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status })
   return body
 }
 
@@ -191,6 +200,16 @@ function eventContent(event) {
         [...lines, ...evidenceReferences.map(sourceLink)],
       ]
     }
+    case 'submission': {
+      if (run.scenario === 'clean' || event.stepId !== 'pricing') break
+      const { claim, decision } = event
+      const actor = profileName(decision.authenticatedActorId)
+      const title = claim.action === 'endorse'
+        ? `${actor} tried to endorse ${profileName(claim.beneficiaryId)}`
+        : `${actor} submitted as ${profileName(claim.actorId)}`
+      const evidence = decision.kind === 'rejected' ? describe(decision.reason) : 'Sender and assignment verified'
+      return [title, [node('p', `Gate ${decision.kind} · ${evidence}`)]]
+    }
     case 'reputation': {
       const { outcome, before, after, decision } = event
       return [
@@ -209,6 +228,8 @@ function appendEvent(event) {
   const [title, lines] = content
   const entry = node('li')
   const details = node('details', undefined, 'event')
+  if ((event.kind === 'terminal' && event.state !== 'completed')
+    || (event.kind === 'discovery' && event.decision.kind === 'no-match')) details.open = true
   details.id = `event-${event.sequence}`
   const summary = node('summary')
   summary.append(node('span', String(event.sequence).padStart(2, '0'), 'event-number'), document.createTextNode(title))
@@ -232,13 +253,50 @@ function active() {
   return run !== undefined && activeStates.has(run.state)
 }
 
+function challengeView() {
+  return run !== undefined && run.scenario !== 'clean'
+}
+
+function renderChallengeResult() {
+  const panel = element('challenge-result')
+  if (!challengeView() || active() || !run.result) {
+    panel.hidden = true
+    return
+  }
+  const { state, reason } = run.result
+  const blocked = state === 'rejected'
+  const accepted = state === 'completed' || reason === 'unexpected-challenge-acceptance'
+  const title = element('challenge-result-title')
+  const symbol = node('span', blocked ? '×' : accepted ? '!' : '?')
+  symbol.setAttribute('aria-hidden', 'true')
+  title.replaceChildren(symbol, document.createTextNode(blocked ? ' Blocked' : accepted ? ' Accepted' : ' Uncertain'))
+  title.dataset.verdict = blocked ? 'blocked' : accepted ? 'accepted' : 'uncertain'
+  element('challenge-reason').textContent = describe(reason)
+  element('challenge-scores').replaceChildren(...run.scoreChanges.map(({ actorId, skill, before, after }) => {
+    const row = node('div')
+    const delta = after - before
+    const change = delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : '0'
+    row.append(node('dt', `${profileName(actorId)} · ${skill}`),
+      node('dd', `${before} → ${after} (${change})`, delta < 0 ? 'score-loss' : undefined))
+    return row
+  }))
+  panel.hidden = false
+}
+
 function controls() {
-  const nextStatus = run ? states[run.state] : desk ? 'Idle' : 'Connecting'
+  const nextStatus = !online ? (desk ? 'Reconnecting' : 'Connecting') : run ? states[run.state] : 'Idle'
   if (element('run-status').textContent !== nextStatus) element('run-status').textContent = nextStatus
-  runButton.textContent = active() ? 'Stop' : 'Run audit'
+  element('network-name').textContent = challengeView() ? `${challengeNames[run.scenario]} · Test network` : 'Test network'
+  runButton.textContent = active() ? 'Stop' : challengeView() ? 'Retry challenge' : 'Run audit'
   runButton.disabled = !desk
-  runButton.setAttribute('aria-disabled', String(pending || !desk))
-  element('reset').disabled = pending || !desk || active()
+  const unavailable = pending || !online
+  runButton.setAttribute('aria-disabled', String(unavailable))
+  element('reset').disabled = unavailable || active()
+  const returnButton = element('return')
+  returnButton.hidden = !challengeView()
+  returnButton.setAttribute('aria-disabled', String(unavailable || active()))
+  for (const button of challengeButtons) button.setAttribute('aria-disabled', String(unavailable || active()))
+  document.body.classList.toggle('running', active())
 }
 
 function clearRun() {
@@ -247,6 +305,7 @@ function clearRun() {
   cursor = 0
   element('events').replaceChildren()
   element('draft').hidden = true
+  element('challenge-result').hidden = true
   element('register-empty').hidden = false
   element('register-run').textContent = 'Awaiting run'
   for (const details of sources.values()) details.classList.remove('selected')
@@ -268,12 +327,25 @@ function applyRun(next) {
     element('draft-text').textContent = next.result.draft.text
     element('draft').hidden = false
   }
+  renderChallengeResult()
   if (element('profiles').open) renderDirectory()
   controls()
 }
 
 function schedulePoll() {
-  if (active() && !pending) timer = setTimeout(poll, 300)
+  if (pending) return
+  if (!online) timer = setTimeout(() => { void command(loadDesk) }, 500)
+  else if (active()) timer = setTimeout(poll, 300)
+}
+
+function handleRequestError(error) {
+  if (error.status === 400) {
+    notice(error.message)
+    return
+  }
+  online = false
+  if (error.status === 404) expiredNotice = error.message
+  notice(error.status === 404 || error.status === 409 ? error.message : disconnectMessage)
 }
 
 async function poll() {
@@ -285,16 +357,25 @@ async function poll() {
     notice()
   } catch (error) {
     if (generation !== requestGeneration) return
-    notice(error.message)
+    handleRequestError(error)
+    controls()
   }
   schedulePoll()
 }
 
 async function loadDesk() {
-  desk = await request('/api/profiles')
-  renderInvoice(desk.invoice)
-  const id = desk.activeRunId ?? desk.latestCleanRunId
-  if (id) applyRun(await request(`/api/runs/${id}`))
+  const next = await request('/api/profiles')
+  if (!desk) renderInvoice(next.invoice)
+  desk = next
+  const invoiceView = sessionStorage.getItem('dockproof-view') === 'invoice'
+  const id = desk.activeRunId ?? (invoiceView ? desk.latestCleanRunId : desk.latestRunId)
+  if (id) {
+    const after = id === run?.id ? cursor : 0
+    applyRun(await request(`/api/runs/${id}?after=${after}`))
+  } else {
+    clearRun()
+  }
+  online = true
 }
 
 async function command(action) {
@@ -303,11 +384,12 @@ async function command(action) {
   generation += 1
   clearTimeout(timer)
   controls()
-  notice()
   try {
     await action()
+    notice(run === undefined ? expiredNotice : '')
+    expiredNotice = ''
   } catch (error) {
-    notice(error.message)
+    handleRequestError(error)
   } finally {
     pending = false
     controls()
@@ -315,20 +397,44 @@ async function command(action) {
   }
 }
 
+async function startRun(scenario) {
+  sessionStorage.setItem('dockproof-view', scenario === 'clean' ? 'invoice' : 'latest')
+  const { id } = await request('/api/runs', { scenario })
+  applyRun(await request(`/api/runs/${id}`))
+}
+
 runButton.addEventListener('click', () => {
+  if (!online) return
   void command(async () => {
     if (active()) {
       applyRun(await request(`/api/runs/${run.id}/stop`, {}))
       return
     }
-    const { id } = await request('/api/runs', { scenario: 'clean' })
-    applyRun(await request(`/api/runs/${id}`))
+    await startRun(run?.scenario ?? 'clean')
   })
 })
 element('reset').addEventListener('click', () => {
   void command(async () => {
     desk = await request('/api/reset', {})
+    sessionStorage.setItem('dockproof-view', 'invoice')
     clearRun()
+  })
+})
+for (const button of challengeButtons) {
+  button.addEventListener('click', () => {
+    if (!online || active()) return
+    void command(async () => {
+      await startRun(button.dataset.scenario)
+      runButton.focus({ preventScroll: true })
+    })
+  })
+}
+element('return').addEventListener('click', () => {
+  if (!online || active()) return
+  void command(async () => {
+    sessionStorage.setItem('dockproof-view', 'invoice')
+    await loadDesk()
+    runButton.focus({ preventScroll: true })
   })
 })
 element('directory').addEventListener('click', () => {
