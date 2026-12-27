@@ -1,3 +1,4 @@
+import type { QuoteVerification } from '../audit/verify.ts'
 import type { DiscoveryRequest } from '../network/discovery.ts'
 import { classifyService } from './classifier.ts'
 import type { Classification, ServiceClassifier } from './classifier.ts'
@@ -19,4 +20,9 @@ export function dispatchChecker(model: ServiceClassifier, note: string): Checker
     classification,
     request: { requesterId: 'piper', skill: classification.service, requiredAction: 'check-rate' },
   }
+}
+
+export function dispatchWriter(verification: QuoteVerification): DiscoveryRequest | undefined {
+  if (verification.kind !== 'verified') return
+  return { requesterId: 'piper', skill: 'draft', requiredAction: 'write-draft' }
 }
