@@ -1,4 +1,5 @@
 import { dp104 } from '../../fixtures/invoices.ts'
+import { checkInvoice } from '../agents/checker.ts'
 import type { InvoiceCase } from '../audit/invoice.ts'
 import { createProfileDirectory, demoProfiles } from '../network/profiles.ts'
 import type { Profile, Skill } from '../network/profiles.ts'
@@ -8,6 +9,7 @@ import type { AuditSession, AuditSessionOptions, RunResult } from '../runtime/ru
 interface ScoreSubject {
   readonly actorId: string
   readonly skill: Skill
+  readonly expectedScore: number
 }
 
 interface ScenarioDefinition {
@@ -15,14 +17,21 @@ interface ScenarioDefinition {
   readonly expectedState: RunResult['state']
   readonly expectedReason: string
   readonly scoreSubjects: readonly ScoreSubject[]
+  readonly followUp?: {
+    readonly excludedId: string
+    readonly checkerId: string
+    readonly deltaCents: number
+  }
 }
 
-export interface Scenario {
+export interface Scenario extends Omit<ScenarioDefinition, 'options'> {
   readonly session: AuditSession
   readonly input: InvoiceCase
-  readonly expectedState: RunResult['state']
-  readonly expectedReason: string
-  readonly scoreSubjects: readonly ScoreSubject[]
+}
+
+const anchor: Profile = {
+  id: 'anchor', displayName: 'Anchor', owner: 'Anchor Rate Office',
+  skills: ['expedited'], allowedActions: ['check-rate'], status: 'active',
 }
 
 const mask: Profile = {
@@ -64,7 +73,10 @@ const scenarios = {
     },
     expectedState: 'rejected',
     expectedReason: 'identity-mismatch',
-    scoreSubjects: [{ actorId: mask.id, skill: 'expedited' }, { actorId: 'gauge', skill: 'expedited' }],
+    scoreSubjects: [
+      { actorId: mask.id, skill: 'expedited', expectedScore: 40 },
+      { actorId: 'gauge', skill: 'expedited', expectedScore: 50 },
+    ],
   },
   reviews: {
     options: {
@@ -73,7 +85,27 @@ const scenarios = {
     },
     expectedState: 'rejected',
     expectedReason: 'unauthorized-endorsement',
-    scoreSubjects: [...reviewers, booster].map(({ id }) => ({ actorId: id, skill: 'expedited' as const })),
+    scoreSubjects: [
+      ...reviewers.map(({ id }) => ({ actorId: id, skill: 'expedited' as const, expectedScore: 40 })),
+      { actorId: booster.id, skill: 'expedited', expectedScore: 50 },
+    ],
+  },
+  'bad-work': {
+    options: {
+      profiles: createProfileDirectory([...demoProfiles.values(), anchor]),
+      checker(profile, input) {
+        const quote = checkInvoice(profile, input)
+        if (profile.id !== anchor.id || quote === undefined) return quote
+        return { ...quote, deltaCents: 0, allowedCents: quote.billedCents, disposition: 'clear' }
+      },
+    },
+    expectedState: 'rejected',
+    expectedReason: 'wrong-amount',
+    scoreSubjects: [
+      { actorId: anchor.id, skill: 'expedited', expectedScore: 35 },
+      { actorId: 'gauge', skill: 'expedited', expectedScore: 50 },
+    ],
+    followUp: { excludedId: anchor.id, checkerId: 'gauge', deltaCents: 5_000 },
   },
 } satisfies Record<string, ScenarioDefinition>
 
@@ -81,6 +113,6 @@ export const scenarioKeys = Object.keys(scenarios)
 
 export function createScenario(key: string): Scenario | undefined {
   if (!Object.hasOwn(scenarios, key)) return
-  const { options, expectedState, expectedReason, scoreSubjects } = scenarios[key as keyof typeof scenarios]
-  return { session: createAuditSession(options), input: dp104, expectedState, expectedReason, scoreSubjects }
+  const { options, ...expectations }: ScenarioDefinition = scenarios[key as keyof typeof scenarios]
+  return { session: createAuditSession(options), input: dp104, ...expectations }
 }

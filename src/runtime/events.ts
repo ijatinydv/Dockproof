@@ -30,6 +30,7 @@ export type RunEventData = SubmissionEvent
     readonly decision: 'verified' | 'review' | 'rejected'
     readonly reason: string
     readonly evidenceReferences: readonly string[]
+    readonly priceComparison?: { readonly claimedDeltaCents: number; readonly expectedDeltaCents: number }
   }
   | {
     readonly kind: 'contribution'

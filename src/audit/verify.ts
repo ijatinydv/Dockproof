@@ -8,10 +8,10 @@ type SourceIssue = 'missing-service-record' | 'missing-tariff' | 'missing-author
 export type QuoteVerification =
   | { readonly kind: 'verified'; readonly quote: VerifiedQuote }
   | { readonly kind: 'review'; readonly reason: SourceIssue }
+  | { readonly kind: 'rejected'; readonly reason: 'wrong-amount'; readonly expectedDeltaCents: number }
   | {
     readonly kind: 'rejected'
-    readonly reason: 'missing-quote' | 'wrong-service' | 'unsupported-reference' | 'wrong-amount'
-      | 'wrong-disposition'
+    readonly reason: 'missing-quote' | 'wrong-service' | 'unsupported-reference' | 'wrong-disposition'
   }
 
 export type DraftVerification =
@@ -58,7 +58,9 @@ export function verifyQuote(evidence: InvoiceEvidence, proposal: QuoteProposal |
   const deltaCents = billedCents - allowedCents
   if (proposal.billedCents !== billedCents || proposal.baseCents !== rate.baseCents
     || proposal.liftgateCents !== liftgateCents || proposal.allowedCents !== allowedCents
-    || proposal.deltaCents !== deltaCents) return { kind: 'rejected', reason: 'wrong-amount' }
+    || proposal.deltaCents !== deltaCents) {
+    return { kind: 'rejected', reason: 'wrong-amount', expectedDeltaCents: deltaCents }
+  }
 
   const disposition = billedCents > allowedCents ? 'dispute' : billedCents < allowedCents ? 'review' : 'clear'
   if (proposal.disposition !== disposition) return { kind: 'rejected', reason: 'wrong-disposition' }

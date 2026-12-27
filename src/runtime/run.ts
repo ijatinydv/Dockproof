@@ -201,9 +201,12 @@ async function* audit(
     const evidenceReferences = Object.values(proposed?.references ?? {})
     const classifierMismatch = quoteVerification.reason === 'wrong-service' && proposed?.service === service
     const decision = classifierMismatch ? 'review' : quoteVerification.kind
+    const priceComparison = quoteVerification.reason === 'wrong-amount' && proposed !== undefined
+      ? { claimedDeltaCents: proposed.deltaCents, expectedDeltaCents: quoteVerification.expectedDeltaCents }
+      : undefined
     run.events.append({
       kind: 'verification', stepId: 'pricing', actorId: checker.id, decision,
-      reason: quoteVerification.reason, evidenceReferences,
+      reason: quoteVerification.reason, evidenceReferences, priceComparison,
     })
     if (decision === 'rejected' && proposed !== undefined) {
       recordScore({ assignment: priced.assignment, evidenceReferences }, 'false-submission')

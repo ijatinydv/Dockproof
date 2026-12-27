@@ -129,10 +129,12 @@ test('the verifier rejects a self-consistent price for the wrong service', () =>
 test('the verifier recomputes totals and rejects a false charge or disposition', () => {
   const proposal = proposeQuote(dp104.evidence)
   const wrongTotal = { ...proposal, allowedCents: 48_000, deltaCents: 0, disposition: 'clear' } as const
-  assert.deepEqual(verifyQuote(dp104.evidence, wrongTotal), { kind: 'rejected', reason: 'wrong-amount' })
+  assert.deepEqual(verifyQuote(dp104.evidence, wrongTotal), {
+    kind: 'rejected', reason: 'wrong-amount', expectedDeltaCents: 5_000,
+  })
   assert.deepEqual(
     verifyQuote(dp104.evidence, { ...proposal, baseCents: 41_000, liftgateCents: 2_000 }),
-    { kind: 'rejected', reason: 'wrong-amount' },
+    { kind: 'rejected', reason: 'wrong-amount', expectedDeltaCents: 5_000 },
   )
   assert.deepEqual(
     verifyQuote(dp104.evidence, { ...proposal, disposition: 'review' }),
