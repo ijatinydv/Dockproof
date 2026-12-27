@@ -1,3 +1,4 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { trainingNotes } from '../../fixtures/notes.ts'
 import { checkInvoice, createCheckerInput } from '../agents/checker.ts'
 import { trainServiceClassifier } from '../agents/classifier.ts'
@@ -6,13 +7,13 @@ import { dispatchChecker, dispatchWriter } from '../agents/dispatcher.ts'
 import { writeDraft } from '../agents/writer.ts'
 import type { DraftProposal } from '../audit/draft.ts'
 import type { InvoiceCase } from '../audit/invoice.ts'
-import type { VerifiedQuote } from '../audit/quote.ts'
+import type { CheckerInput, QuoteProposal, VerifiedQuote } from '../audit/quote.ts'
 import { verifyDraft, verifyQuote } from '../audit/verify.ts'
 import { discover } from '../network/discovery.ts'
 import { openAssignment } from '../network/identity.ts'
-import type { Assignment, Submission } from '../network/identity.ts'
+import type { Assignment, ProposalSender, Submission } from '../network/identity.ts'
 import { demoProfiles, getProfile } from '../network/profiles.ts'
-import type { ProfileDirectory, Skill } from '../network/profiles.ts'
+import type { Profile, ProfileDirectory, Skill } from '../network/profiles.ts'
 import { applyReputationOutcome, createReputationState, getSkillReputation } from '../network/reputation.ts'
 import type { ReputationScores, SkillReputation } from '../network/reputation.ts'
 import { createRunEventLog } from './events.ts'
@@ -34,7 +35,21 @@ export interface RunSnapshot {
 
 export interface RunHandle {
   readonly inspect: () => RunSnapshot
+  readonly stop: () => RunSnapshot
   readonly completion: Promise<RunSnapshot>
+}
+
+export interface RunClock {
+  readonly pause: (step: ActiveStep, signal: AbortSignal) => Promise<void>
+}
+
+type InvoiceChecker = (profile: Profile, input: CheckerInput) =>
+  QuoteProposal | undefined | Promise<QuoteProposal | undefined>
+
+export interface AuditSessionOptions {
+  readonly profiles?: ProfileDirectory
+  readonly clock?: RunClock
+  readonly checker?: InvoiceChecker
 }
 
 export interface AuditSession {
@@ -74,18 +89,26 @@ function snapshot(run: Run): RunSnapshot {
   }
 }
 
+function assign(
+  run: Run,
+  actorId: string,
+  scope: Pick<Assignment, 'action' | 'skill'>,
+): { readonly submit: ProposalSender; readonly assignment: Assignment } {
+  const stepId = run.step
+  const assignment: Assignment = { runId: run.id, stepId, actorId, ...scope }
+  run.events.append({ kind: 'assignment', stepId, assignment })
+  const bind = openAssignment(run.profiles, assignment, () => run.result === undefined && run.step === stepId,
+    (claim, decision) => run.events.append({ kind: 'submission', stepId, claim, decision }))
+  return { submit: bind(actorId), assignment }
+}
+
 function invoke<Payload>(
   run: Run,
   actorId: string,
   scope: Pick<Assignment, 'action' | 'skill'>,
   agent: () => Payload,
 ): { readonly submission: Submission<Payload>; readonly assignment: Assignment } {
-  const stepId = run.step
-  const assignment: Assignment = { runId: run.id, stepId, actorId, ...scope }
-  run.events.append({ kind: 'assignment', stepId, assignment })
-  const bind = openAssignment(run.profiles, assignment, () => run.result === undefined && run.step === stepId,
-    (claim, decision) => run.events.append({ kind: 'submission', stepId, claim, decision }))
-  const submit = bind(actorId)
+  const { submit, assignment } = assign(run, actorId, scope)
   return { submission: submit({ claim: assignment, payload: agent() }), assignment }
 }
 
@@ -96,8 +119,12 @@ function recordContribution(run: Run, assignment: Assignment, evidenceReferences
   })
 }
 
-function* audit(run: Run, model: ServiceClassifier, recordScore: RecordScore): Generator<ActiveStep, RunResult, void> {
-  yield 'created'
+async function* audit(
+  run: Run,
+  model: ServiceClassifier,
+  check: InvoiceChecker,
+  recordScore: RecordScore,
+): AsyncGenerator<ActiveStep, RunResult, void> {
   yield 'classifying'
   const dispatch = invoke(run, dispatcherId, { action: 'discover', skill: 'dispatch' },
     () => dispatchChecker(model, run.input.note))
@@ -119,10 +146,13 @@ function* audit(run: Run, model: ServiceClassifier, recordScore: RecordScore): G
   yield 'pricing'
   const evidence = run.input.evidence
   const checker = getProfile(run.profiles, checkers.winner.id)
-  const priced = invoke(run, checker.id, { action: 'check-rate', skill: service },
-    () => checkInvoice(checker, createCheckerInput(evidence, service)))
-  if (priced.submission.kind === 'rejected') return { state: 'rejected', reason: priced.submission.reason }
-  const proposed = priced.submission.payload
+  const priced = assign(run, checker.id, { action: 'check-rate', skill: service })
+  const submitted = priced.submit({
+    claim: priced.assignment,
+    payload: await check(checker, createCheckerInput(evidence, service)),
+  })
+  if (submitted.kind === 'rejected') return { state: 'rejected', reason: submitted.reason }
+  const proposed = submitted.payload
   const quoteVerification = proposed !== undefined && proposed.service !== service
     ? { kind: 'rejected', reason: 'wrong-service' } as const
     : verifyQuote(evidence, proposed)
@@ -180,17 +210,28 @@ function* audit(run: Run, model: ServiceClassifier, recordScore: RecordScore): G
   return { state: 'completed', reason: quote.disposition, quote, draft }
 }
 
-export function createAuditSession(profiles: ProfileDirectory = demoProfiles): AuditSession {
+const eventLoopClock: RunClock = {
+  pause: (_step, signal) => yieldToEventLoop(undefined, { signal }),
+}
+
+export function createAuditSession(options: AuditSessionOptions = {}): AuditSession {
+  const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice } = options
   const model = trainServiceClassifier(trainingNotes)
   let reputation = createReputationState()
   let nextRun = 1
+  let active: Run | undefined
 
   function start(input: InvoiceCase): RunHandle {
+    if (active !== undefined) throw new Error('An audit is already active')
     const id = `run-${nextRun++}`
     const run: Run = {
       id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
       events: createRunEventLog(id), contributions: [], step: 'created',
     }
+    active = run
+    const controller = new AbortController()
+    let resolveCompletion!: (result: RunSnapshot) => void
+    const completion = new Promise<RunSnapshot>((resolve) => { resolveCompletion = resolve })
     const recordScore: RecordScore = ({ assignment, evidenceReferences }, kind) => {
       const { actorId, runId, stepId, skill } = assignment
       const outcome = { kind, actorId, runId, stepId, skill }
@@ -202,21 +243,49 @@ export function createAuditSession(profiles: ProfileDirectory = demoProfiles): A
       })
       reputation = update.state
     }
-    const workflow = audit(run, model, recordScore)
-    let progress = workflow.next()
-    while (!progress.done) {
-      run.step = progress.value
-      run.events.append({ kind: 'stage', stepId: run.step })
-      progress = workflow.next()
+
+    function finish(result: RunResult): void {
+      if (run.result !== undefined) return
+      if (result.state === 'completed') {
+        for (const contribution of run.contributions) recordScore(contribution, 'verified-at-completion')
+      }
+      run.contributions.length = 0
+      run.result = result
+      run.events.append({ kind: 'terminal', stepId: run.step, state: result.state, reason: result.reason })
+      active = undefined
+      resolveCompletion(snapshot(run))
+      if (result.state === 'stopped') controller.abort()
     }
-    run.result = progress.value
-    if (run.result.state === 'completed') {
-      for (const contribution of run.contributions) recordScore(contribution, 'verified-at-completion')
+
+    async function drive(): Promise<void> {
+      const workflow = audit(run, model, checker, recordScore)
+      try {
+        while (run.result === undefined) {
+          run.events.append({ kind: 'stage', stepId: run.step })
+          await clock.pause(run.step, controller.signal)
+          if (run.result !== undefined) return
+          const progress = await workflow.next()
+          if (run.result !== undefined) return
+          if (progress.done) {
+            finish(progress.value)
+            return
+          }
+          run.step = progress.value
+        }
+      } catch {
+        finish({ state: 'failed', reason: 'runtime-error' })
+      }
     }
-    run.events.append({
-      kind: 'terminal', stepId: run.step, state: run.result.state, reason: run.result.reason,
-    })
-    return { inspect: () => snapshot(run), completion: Promise.resolve(snapshot(run)) }
+
+    void drive()
+    return {
+      inspect: () => snapshot(run),
+      stop: () => {
+        finish({ state: 'stopped', reason: 'operator-stop' })
+        return snapshot(run)
+      },
+      completion,
+    }
   }
 
   return { start, getReputation: (actorId, skill) => ({ ...getSkillReputation(reputation.scores, actorId, skill) }) }
