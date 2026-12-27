@@ -20,6 +20,8 @@ npm start
 
 Open [the audit desk](http://127.0.0.1:3030/). Run DP-104, open the selected charge to trace it to its pricing event and source rule, or inspect the agent directory. Use Stop during an active audit. The challenge controls open isolated test runs. **Back to invoice** restores the normal audit and its scores.
 
+After a run with an assigned checker, **Try another checker** compares the original result with a new audit using the same starting inputs and scores. The desk shows why each checker qualified, the amounts and evidence, and the score changes on each ledger.
+
 `npm run scenario -- clean` prints the same classification, ranked decisions, verifier results, reputation changes, and cited $50.00 dispute in the terminal.
 
 ## Trust challenges
