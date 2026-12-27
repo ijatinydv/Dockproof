@@ -218,7 +218,7 @@ async function* audit(
   if (challengeResult !== undefined) return challengeResult
   const submitted = priced.bind(checker.id)({
     claim: priced.assignment,
-    payload: await check(checker, input),
+    payload: structuredClone(await check(structuredClone(checker), structuredClone(input))),
   })
   if (submitted.kind === 'rejected') return { state: 'rejected', reason: submitted.reason }
   const proposed = submitted.payload
@@ -264,7 +264,7 @@ async function* audit(
   if (writers.kind === 'no-match') return { state: 'failed', reason: 'no-writer' }
 
   yield 'drafting'
-  const drafted = invoke(run, writers.winner.id, { action: 'write-draft', skill: 'draft' }, () => writeDraft(quote))
+  const drafted = invoke(run, writers.winner.id, { action: 'write-draft', skill: 'draft' }, () => writeDraft(structuredClone(quote)))
   if (drafted.submission.kind === 'rejected') return { state: 'rejected', reason: drafted.submission.reason }
   const writing = drafted.submission.payload
   const draftVerification = verifyDraft(quote, writing.kind === 'proposed' ? writing.draft : undefined)

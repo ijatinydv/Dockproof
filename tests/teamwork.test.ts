@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { dp104, missingSource, underbill } from '../fixtures/invoices.ts'
+import { checkInvoice } from '../src/agents/checker.ts'
 import { createAuditSession } from '../src/runtime/run.ts'
 
 test('a clean audit gates both discovery requests, verifies the draft and rewards three actors once', async () => {
@@ -54,4 +55,21 @@ test('missing sources and underbilling go to review without completion rewards',
   assert.equal(short.result.draft?.format, 'underbill-review')
   assert.equal(short.events.some((event) => event.kind === 'reputation'), false)
   assert.equal(session.getReputation('gauge', 'expedited').score, 50)
+})
+
+test('a checker changing its local rate cannot change the verifier or replay evidence', async () => {
+  const session = createAuditSession({
+    checker(profile, input) {
+      Object.assign(input.rate!, { baseCents: 45_000 })
+      Object.assign(profile, { displayName: 'Changed' })
+      return checkInvoice(profile, input)
+    },
+  })
+  const job = session.start(dp104)
+  const report = await job.completion
+  assert.deepEqual(report.result, { state: 'rejected', reason: 'wrong-amount' })
+  const snapshot = job.captureReplay()
+  assert.equal(snapshot?.input.evidence.tariff?.expedited.baseCents, 40_000)
+  assert.equal(snapshot?.profiles.get('gauge')?.displayName, 'Gauge')
+  assert.equal(session.getReputation('gauge', 'expedited').score, 35)
 })
