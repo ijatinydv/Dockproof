@@ -1,11 +1,13 @@
-import { dp104 } from '../fixtures/invoices.ts'
-import { createAuditSession } from './runtime/run.ts'
+import { createScenario, scenarioKeys } from './scenarios/catalog.ts'
 
-if (process.argv.length !== 3 || process.argv[2] !== 'clean') {
-  console.error('Usage: npm run scenario -- clean')
+const key = process.argv[2]
+const scenario = process.argv.length === 3 && key !== undefined ? createScenario(key) : undefined
+if (scenario === undefined) {
+  console.error(`Usage: npm run scenario -- <${scenarioKeys.join('|')}>`)
   process.exitCode = 1
 } else {
-  const run = await createAuditSession().start(dp104).completion
+  const { session, input, expectedState, expectedReason, scoreSubjects } = scenario
+  const run = await session.start(input).completion
   console.log(`Invoice ${run.invoiceId} · ${run.id}`)
   for (const event of run.events) {
     switch (event.kind) {
@@ -29,6 +31,14 @@ if (process.argv.length !== 3 || process.argv[2] !== 'clean') {
       case 'verification':
         console.log(`${event.sequence} ${event.actorId} ${event.stepId} ${event.decision} (${event.reason}).`)
         break
+      case 'submission': {
+        const { decision, claim } = event
+        if (decision.kind === 'rejected' || decision.authenticatedActorId !== claim.actorId) {
+          const reason = decision.kind === 'rejected' ? ` (${decision.reason})` : ''
+          console.log(`${event.sequence} ${decision.authenticatedActorId} claimed ${claim.actorId} for ${claim.action}. Gate ${decision.kind}${reason}.`)
+        }
+        break
+      }
       case 'reputation':
         console.log(`${event.sequence} ${event.outcome.actorId} ${event.outcome.skill} score ${event.before} → ${event.after}.`)
         break
@@ -41,5 +51,11 @@ if (process.argv.length !== 3 || process.argv[2] !== 'clean') {
   if ((result?.state === 'completed' || result?.state === 'review') && result.draft !== undefined) {
     console.log(`\n${result.draft.text}`)
   }
-  if (run.state !== 'completed') process.exitCode = 1
+  if (scoreSubjects.length > 0) {
+    console.log(`Expected ${expectedState} (${expectedReason}). Observed ${run.state} (${result?.reason}).`)
+    for (const { actorId, skill } of scoreSubjects) {
+      console.log(`Final ${actorId} ${skill} score ${session.getReputation(actorId, skill).score}.`)
+    }
+  }
+  if (run.state !== expectedState || result?.reason !== expectedReason) process.exitCode = 1
 }

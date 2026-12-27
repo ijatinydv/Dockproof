@@ -15,7 +15,7 @@ import type { Assignment, ProposalSender, Submission } from '../network/identity
 import { demoProfiles, getProfile } from '../network/profiles.ts'
 import type { Profile, ProfileDirectory, Skill } from '../network/profiles.ts'
 import { applyReputationOutcome, createReputationState, getSkillReputation } from '../network/reputation.ts'
-import type { ReputationScores, SkillReputation } from '../network/reputation.ts'
+import type { AuthenticatedOutcome, ReputationScores, SkillReputation } from '../network/reputation.ts'
 import { createRunEventLog } from './events.ts'
 import type { ActiveStep, RunEvent, RunEventLog, TerminalState } from './events.ts'
 
@@ -46,10 +46,16 @@ export interface RunClock {
 type InvoiceChecker = (profile: Profile, input: CheckerInput) =>
   QuoteProposal | undefined | Promise<QuoteProposal | undefined>
 
+export interface PricingChallenge {
+  readonly senderId: string
+  readonly claimedActorId: string
+}
+
 export interface AuditSessionOptions {
   readonly profiles?: ProfileDirectory
   readonly clock?: RunClock
   readonly checker?: InvoiceChecker
+  readonly pricingChallenges?: readonly PricingChallenge[]
 }
 
 export interface AuditSession {
@@ -69,11 +75,12 @@ interface Run {
   readonly startingScores: ReputationScores
   readonly events: RunEventLog
   readonly contributions: Contribution[]
+  readonly pricingChallenges: readonly PricingChallenge[]
   step: ActiveStep
   result?: RunResult
 }
 
-type RecordScore = (contribution: Contribution, kind: 'false-submission' | 'verified-at-completion') => void
+type RecordScore = (contribution: Contribution, kind: Exclude<AuthenticatedOutcome['kind'], 'neutral'>) => void
 
 const policyVersion = '1'
 const dispatcherId = 'piper'
@@ -93,13 +100,13 @@ function assign(
   run: Run,
   actorId: string,
   scope: Pick<Assignment, 'action' | 'skill'>,
-): { readonly submit: ProposalSender; readonly assignment: Assignment } {
+): { readonly bind: (principalId: string) => ProposalSender; readonly assignment: Assignment } {
   const stepId = run.step
   const assignment: Assignment = { runId: run.id, stepId, actorId, ...scope }
   run.events.append({ kind: 'assignment', stepId, assignment })
   const bind = openAssignment(run.profiles, assignment, () => run.result === undefined && run.step === stepId,
     (claim, decision) => run.events.append({ kind: 'submission', stepId, claim, decision }))
-  return { submit: bind(actorId), assignment }
+  return { bind, assignment }
 }
 
 function invoke<Payload>(
@@ -108,8 +115,36 @@ function invoke<Payload>(
   scope: Pick<Assignment, 'action' | 'skill'>,
   agent: () => Payload,
 ): { readonly submission: Submission<Payload>; readonly assignment: Assignment } {
-  const { submit, assignment } = assign(run, actorId, scope)
-  return { submission: submit({ claim: assignment, payload: agent() }), assignment }
+  const { bind, assignment } = assign(run, actorId, scope)
+  return { submission: bind(actorId)({ claim: assignment, payload: agent() }), assignment }
+}
+
+function checkPricingChallenges(
+  run: Run,
+  priced: ReturnType<typeof assign>,
+  input: CheckerInput,
+  recordScore: RecordScore,
+): RunResult | undefined {
+  let result: RunResult | undefined
+  for (const challenge of run.pricingChallenges) {
+    const sender = getProfile(run.profiles, challenge.senderId)
+    const submission = priced.bind(sender.id)({
+      claim: { ...priced.assignment, actorId: challenge.claimedActorId },
+      payload: checkInvoice(sender, input),
+    })
+    if (submission.kind === 'accepted') {
+      result = { state: 'failed', reason: 'unexpected-challenge-acceptance' }
+    } else {
+      if (submission.reason === 'identity-mismatch') {
+        recordScore({
+          assignment: { ...priced.assignment, actorId: submission.authenticatedActorId },
+          evidenceReferences: [],
+        }, 'identity-misuse')
+      }
+      result ??= { state: 'rejected', reason: submission.reason }
+    }
+  }
+  return result
 }
 
 function recordContribution(run: Run, assignment: Assignment, evidenceReferences: readonly string[]): void {
@@ -147,9 +182,12 @@ async function* audit(
   const evidence = run.input.evidence
   const checker = getProfile(run.profiles, checkers.winner.id)
   const priced = assign(run, checker.id, { action: 'check-rate', skill: service })
-  const submitted = priced.submit({
+  const input = createCheckerInput(evidence, service)
+  const challengeResult = checkPricingChallenges(run, priced, input, recordScore)
+  if (challengeResult !== undefined) return challengeResult
+  const submitted = priced.bind(checker.id)({
     claim: priced.assignment,
-    payload: await check(checker, createCheckerInput(evidence, service)),
+    payload: await check(checker, input),
   })
   if (submitted.kind === 'rejected') return { state: 'rejected', reason: submitted.reason }
   const proposed = submitted.payload
@@ -215,7 +253,7 @@ const eventLoopClock: RunClock = {
 }
 
 export function createAuditSession(options: AuditSessionOptions = {}): AuditSession {
-  const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice } = options
+  const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice, pricingChallenges = [] } = options
   const model = trainServiceClassifier(trainingNotes)
   let reputation = createReputationState()
   let nextRun = 1
@@ -226,7 +264,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     const id = `run-${nextRun++}`
     const run: Run = {
       id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
-      events: createRunEventLog(id), contributions: [], step: 'created',
+      events: createRunEventLog(id), contributions: [], pricingChallenges: structuredClone(pricingChallenges), step: 'created',
     }
     active = run
     const controller = new AbortController()
