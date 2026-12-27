@@ -1,6 +1,6 @@
 # Live change guide
 
-These are planned file locations. Update this map when a feature lands elsewhere. Start at the failing test, follow one call into the owning module, change the rule and rerun the test.
+Start at the failing test, follow one call into the owning module, change the rule and rerun the test.
 
 | Request | Primary file | Proof in tests/ |
 | --- | --- | --- |
@@ -9,15 +9,15 @@ These are planned file locations. Update this map when a feature lands elsewhere
 | Change rewards or penalties | src/network/reputation.ts | reputation.test.ts |
 | Reject a false sender | src/network/identity.ts | attacks.test.ts |
 | Teach a service phrase | fixtures/notes.ts and src/agents/classifier.ts | classifier.test.ts |
-| Change who initiates discovery | src/agents/dispatcher.ts | teamwork.test.ts |
+| Change who initiates discovery | src/agents/dispatcher.ts and src/runtime/run.ts | teamwork.test.ts |
 | Change a price | fixtures/invoices.ts | audit.test.ts |
 | Change charge calculation | src/agents/checker.ts | audit.test.ts |
 | Tighten evidence checks | src/audit/verify.ts | audit.test.ts |
-| Change draft wording | src/agents/writer.ts | teamwork.test.ts |
-| Stop or resume inspection | src/runtime/run.ts and src/runtime/events.ts | control.test.ts |
+| Change draft wording | src/audit/draft.ts | audit.test.ts |
+| Stop a run or inspect its events | src/runtime/run.ts and src/runtime/events.ts | control.test.ts |
 | Add an attack | src/scenarios/catalog.ts and src/cli.ts | attacks.test.ts |
 | Compare partners | src/runtime/replay.ts | replay.test.ts |
-| Add a route | src/http/server.ts | http.test.ts |
+| Add a route or change the desk's run history | src/http/server.ts and src/http/session.ts | http.test.ts |
 | Change layout, copy or event rendering | web/index.html, web/desk.css, web/desk.js | Browser walkthrough |
 
 Put shared domain types beside the behavior they describe. Use type-only imports, explicit .ts extensions, readonly inputs and discriminated unions. No enums or parameter properties. Keep comments for non-obvious invariants. Prefer functions that name the decision. Avoid framework wrappers and catch-all utility files.
