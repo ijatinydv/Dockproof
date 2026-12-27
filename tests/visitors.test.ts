@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { request } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createDeskServer } from '../src/http/server.ts'
@@ -53,4 +54,35 @@ test('idle expiry, admission limit and throttling never reassign another visitor
   sessions.sweep()
   assert.throws(() => sessions.access(first.cookie, false, false), /expired/)
   assert.notEqual(sessions.access(first.cookie, true, false).desk, first.desk)
+})
+
+test('hosted mode requires its exact HTTPS origin and sets a host-only secure cookie', async context => {
+  for (const url of ['http://demo.example', 'https://demo.example/subpath', 'https://user@demo.example']) {
+    assert.throws(() => createDeskServer(clock, url), /HTTPS origin/)
+  }
+  const host = 'demo.example'
+  const server = createDeskServer(clock, 'https://' + host).listen(0, '127.0.0.1')
+  context.after(() => server.close())
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const port = address.port
+  function send(path: string, headers: Record<string, string>, body?: string) {
+    return new Promise<{ status?: number; cookie?: string }>((resolve, reject) => {
+      request({ hostname: '127.0.0.1', port, path, headers, method: body ? 'POST' : 'GET' }, response => {
+        response.resume()
+        resolve({ status: response.statusCode, cookie: response.headers['set-cookie']?.[0] })
+      }).on('error', reject).end(body)
+    })
+  }
+  assert.deepEqual(await send('/healthz', {}), { status: 200, cookie: undefined })
+  assert.equal((await send('/api/profiles', { host: 'other.example' })).status, 403)
+  assert.equal((await send('/api/profiles', { host, 'sec-fetch-site': 'cross-site' })).status, 403)
+  const first = await send('/api/profiles', { host })
+  assert.match(first.cookie!, /^__Host-dockproof=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Secure$/)
+  const headers = { host, cookie: first.cookie!.split(';')[0]!, 'content-type': 'application/json' }
+  for (const origin of ['http://' + host, 'https://another.example', 'null']) {
+    assert.equal((await send('/api/reset', { ...headers, origin }, '{}')).status, 403)
+  }
+  assert.equal((await send('/api/runs', { ...headers, origin: 'https://' + host }, '{"scenario":"clean"}')).status, 202)
 })

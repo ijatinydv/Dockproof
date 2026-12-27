@@ -61,17 +61,24 @@ function readCursor(url: URL): number {
   return Number(cursor)
 }
 
-export function createDeskServer(clock: RunClock = deskClock): Server {
-  const visitors = createVisitors(clock, false)
-  const server = createServer(async (request, response) => {
+export function createDeskServer(clock: RunClock = deskClock, externalUrl?: string): Server {
+  const publicUrl = externalUrl === undefined ? undefined : new URL(externalUrl)
+  if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password
+    || publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash)) {
+    throw new Error('Public deployment requires an HTTPS origin without a path or credentials.')
+  }
+  const visitors = createVisitors(clock, Boolean(publicUrl))
+  const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
+    response.setHeader('Referrer-Policy', 'no-referrer')
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Content-Security-Policy',
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
     try {
-      const host = `${loopback}:${request.socket.localPort}`
-      const origin = `http://${host}`
-      if (request.headers.host !== host) throw new DeskError(403, 'Use the loopback desk address.')
+      if (request.method === 'GET' && request.url === '/healthz') return sendJson(response, 200, { status: 'ok' })
+      const host = publicUrl?.host ?? `${loopback}:${request.socket.localPort}`
+      const origin = publicUrl?.origin ?? `http://${host}`
+      if (request.headers.host !== host) throw new DeskError(403, 'Use the configured desk address.')
       const target = request.url ?? ''
       if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) {
         throw new DeskError(400, 'Invalid request path.')
@@ -83,8 +90,9 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
       const followId = /^\/api\/runs\/([^/]+)\/follow-up$/.exec(pathname)?.[1]
       const replayId = /^\/api\/runs\/([^/]+)\/replay$/.exec(pathname)?.[1]
 
-      if (request.method === 'GET' && webFiles.has(pathname)) {
-        const [name, contentType] = webFiles.get(pathname)!
+      const file = webFiles.get(pathname)
+      if (request.method === 'GET' && file) {
+        const [name, contentType] = file
         const bytes = await readFile(new URL(`../../web/${name}`, import.meta.url))
         response.writeHead(200, { 'Content-Type': contentType }).end(bytes)
         return
@@ -126,7 +134,7 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
     } catch (error: unknown) {
       if (error instanceof DeskError) return sendJson(response, error.status, { error: error.message })
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return sendJson(response, 404, { error: 'Page not found.' })
-      sendJson(response, 500, { error: 'The local desk could not complete the request.' })
+      sendJson(response, 500, { error: 'The desk could not complete the request.' })
     }
   })
   const sweep = setInterval(visitors.sweep, 60_000).unref()
@@ -135,15 +143,18 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
 }
 
 if (import.meta.main) {
-  const port = process.env.DOCKPROOF_PORT === undefined ? 3030 : Number(process.env.DOCKPROOF_PORT)
+  const externalUrl = process.env.DOCKPROOF_ORIGIN ?? process.env.RENDER_EXTERNAL_URL
+  if (process.env.RENDER && !externalUrl) throw new Error('Render service requires RENDER_EXTERNAL_URL.')
+  const bind = externalUrl ? '0.0.0.0' : loopback
+  const port = Number(externalUrl ? process.env.PORT ?? 10000 : process.env.DOCKPROOF_PORT ?? 3030)
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid DOCKPROOF_PORT.')
-  const server = createDeskServer()
+  const server = createDeskServer(deskClock, externalUrl)
   server.on('error', (error: Error) => {
     console.error(error.message)
     process.exitCode = 1
   })
-  server.listen(port, loopback, () => {
+  server.listen(port, bind, () => {
     const address = server.address()
-    if (address !== null && typeof address !== 'string') console.log(`Dockproof desk at http://${loopback}:${address.port}/`)
+    if (address !== null && typeof address !== 'string') console.log('Dockproof desk at', externalUrl ?? `http://${loopback}:${address.port}/`)
   })
 }

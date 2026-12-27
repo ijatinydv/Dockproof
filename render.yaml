@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: dockproof
+    runtime: node
+    region: singapore
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev --ignore-scripts --no-audit --no-fund && npm run check
+    startCommand: npm start
+    healthCheckPath: /healthz
