@@ -3,7 +3,8 @@ import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { RunClock } from '../runtime/run.ts'
-import { createDeskSession, DeskError } from './session.ts'
+import { createVisitors } from './visitors.ts'
+import { DeskError } from './session.ts'
 
 const loopback = '127.0.0.1'
 const maxBodyBytes = 4096
@@ -61,8 +62,8 @@ function readCursor(url: URL): number {
 }
 
 export function createDeskServer(clock: RunClock = deskClock): Server {
-  const desk = createDeskSession(clock)
-  return createServer(async (request, response) => {
+  const visitors = createVisitors(clock, false)
+  const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('Content-Security-Policy',
@@ -82,20 +83,26 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
       const followId = /^\/api\/runs\/([^/]+)\/follow-up$/.exec(pathname)?.[1]
       const replayId = /^\/api\/runs\/([^/]+)\/replay$/.exec(pathname)?.[1]
 
+      if (request.method === 'GET' && webFiles.has(pathname)) {
+        const [name, contentType] = webFiles.get(pathname)!
+        const bytes = await readFile(new URL(`../../web/${name}`, import.meta.url))
+        response.writeHead(200, { 'Content-Type': contentType }).end(bytes)
+        return
+      }
+      if (!pathname.startsWith('/api/')) throw new DeskError(404, 'Route not found.')
+      const write = request.method === 'POST'
+      if ((write && request.headers.origin !== origin) || request.headers['sec-fetch-site'] === 'cross-site') {
+        throw new DeskError(403, 'Use a same-origin desk command.')
+      }
+      const bootstrap = request.method === 'GET' && pathname === '/api/profiles'
+      const { desk, cookie } = visitors.access(request.headers.cookie, bootstrap, write && !stopId)
+      if (cookie) response.setHeader('Set-Cookie', cookie)
       if (request.method === 'GET') {
         if (pathname === '/api/profiles') return sendJson(response, 200, desk.inspect())
         if (runId !== undefined) return sendJson(response, 200, desk.poll(runId, readCursor(url)))
-        const file = webFiles.get(pathname)
-        if (file !== undefined) {
-          const [name, contentType] = file
-          const bytes = await readFile(new URL(`../../web/${name}`, import.meta.url))
-          response.writeHead(200, { 'Content-Type': contentType }).end(bytes)
-          return
-        }
       }
 
-      if (request.method === 'POST') {
-        if (request.headers.origin !== origin) throw new DeskError(403, 'Use a same-origin desk command.')
+      if (write) {
         if (pathname === '/api/trials') return sendJson(response, 202, desk.trial(await readCommand(request)))
         if (pathname === '/api/runs') {
           const command = await readCommand(request)
@@ -122,6 +129,9 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
       sendJson(response, 500, { error: 'The local desk could not complete the request.' })
     }
   })
+  const sweep = setInterval(visitors.sweep, 60_000).unref()
+  server.once('close', () => clearInterval(sweep))
+  return server
 }
 
 if (import.meta.main) {

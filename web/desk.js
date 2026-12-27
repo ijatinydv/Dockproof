@@ -435,7 +435,7 @@ function controls() {
   const nextStatus = !online ? (desk ? 'Reconnecting' : 'Connecting') : run ? states[run.state] : 'Idle'
   if (element('run-status').textContent !== nextStatus) element('run-status').textContent = nextStatus
   element('network-name').textContent = run?.comparison ? 'Isolated comparison'
-    : challengeView() ? `${challengeNames[run.scenario]} · Isolated` : 'Local simulation'
+    : challengeView() ? `${challengeNames[run.scenario]} · Isolated` : 'Private demo session'
   if (run?.trial && !run.comparison) element('network-name').textContent = 'Isolated test'
   runButton.textContent = active() ? 'Stop' : run?.trial ? 'Edit test' : challengeView() ? 'Retry challenge' : 'Run audit'
   runButton.hidden = Boolean(run?.comparison && !active())
@@ -503,18 +503,24 @@ function applyRun(next) {
 
 function schedulePoll() {
   if (pending) return
-  if (!online) timer = setTimeout(() => { void command(loadDesk) }, 500)
+  if (!online) timer = setTimeout(() => { void command(loadDesk) }, 2500)
   else if (active()) timer = setTimeout(poll, 300)
 }
 
 function handleRequestError(error) {
-  if (error.status === 400) {
+  if (error.status === 401) {
+    sessionStorage.removeItem('dockproof-source')
+    sessionStorage.setItem('dockproof-view', 'invoice')
+    clearRun()
+    expiredNotice = error.message
+  }
+  if (error.status === 400 || error.status === 429) {
     notice(error.message)
     return
   }
   online = false
   if (error.status === 404) expiredNotice = error.message
-  notice(error.status === 404 || error.status === 409 ? error.message : disconnectMessage)
+  notice([401, 404, 409, 503].includes(error.status) ? error.message : disconnectMessage)
 }
 
 async function poll() {

@@ -33,10 +33,13 @@ async function openDesk(context: TestContext, clock = immediateClock): Promise<{
   const address = server.address()
   assert.ok(address !== null && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
+  const first = await fetch(origin + '/api/profiles')
+  const cookie = first.headers.get('set-cookie')!.split(';')[0]!
+  await first.json()
   return {
-    get: (path) => fetch(origin + path),
+    get: (path) => fetch(origin + path, { headers: { cookie } }),
     post: (path, body, suppliedOrigin = origin) => fetch(origin + path, {
-      method: 'POST', body, headers: { Origin: suppliedOrigin, 'Content-Type': 'application/json' },
+      method: 'POST', body, headers: { cookie, Origin: suppliedOrigin, 'Content-Type': 'application/json' },
     }),
   }
 }
