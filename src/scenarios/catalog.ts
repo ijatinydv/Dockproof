@@ -66,6 +66,16 @@ const scenarios = {
     expectedReason: 'dispute',
     scoreSubjects: [],
   },
+  farming: {
+    options: {},
+    expectedState: 'completed',
+    expectedReason: 'dispute',
+    scoreSubjects: [
+      { actorId: 'piper', skill: 'dispatch', expectedScore: 54 },
+      { actorId: 'gauge', skill: 'expedited', expectedScore: 54 },
+      { actorId: 'folio', skill: 'draft', expectedScore: 54 },
+    ],
+  },
   impersonation: {
     options: {
       profiles: createProfileDirectory([...demoProfiles.values(), mask]),

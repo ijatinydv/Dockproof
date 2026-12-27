@@ -2,7 +2,7 @@ const element = (id) => document.getElementById(id)
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const money = (cents) => currency.format(cents / 100)
 const activeStates = new Set(['created', 'classifying', 'finding-checker', 'pricing', 'finding-writer', 'drafting'])
-const challengeNames = { impersonation: 'Impersonation', reviews: 'Fake reviews', 'bad-work': 'Bad work' }
+const challengeNames = { farming: 'Reputation farming', impersonation: 'Impersonation', reviews: 'Fake reviews', 'bad-work': 'Bad work' }
 const states = {
   created: 'Starting', classifying: 'Reading service note', 'finding-checker': 'Finding checker',
   pricing: 'Checking charges', 'finding-writer': 'Finding writer', drafting: 'Writing draft',
@@ -382,6 +382,22 @@ function renderChallengeResult() {
       node('dd', `${before} → ${after} (${change})`, delta < 0 ? 'score-loss' : undefined))
     return row
   }))
+  const completed = state === 'completed'
+  const repeat = run.scenario === 'farming'
+  const follow = element('follow')
+  follow.hidden = Boolean(run.previousId) || !(repeat && completed || run.scenario === 'bad-work' && reason === 'wrong-amount')
+  follow.textContent = repeat ? 'Repeat for credit' : 'Recover audit'
+  element('previous').hidden = !run.previousId
+  if (completed && (repeat || run.previousId)) {
+    const denied = run.scoreChanges.length > 0 && run.scoreChanges.every(s => s.before === s.after)
+      && run.events.filter(e => e.kind === 'reputation' && e.decision === 'duplicate').length === run.scoreChanges.length
+    title.textContent = repeat ? (!run.previousId ? 'First audit credited' : denied ? 'Duplicate credit blocked' : 'Check credit changes')
+      : 'Audit recovered'
+    title.dataset.verdict = 'resolved'
+    element('challenge-reason').textContent = repeat
+      ? (run.previousId ? 'Each invoice step earns credit once. Compare the two runs below.' : 'Request credit again for the same invoice under a new run ID.')
+      : 'Discovery ran again with the penalty in effect. Inspect the checker selection below.'
+  }
   panel.hidden = false
 }
 
@@ -425,6 +441,9 @@ function applyRun(next) {
   if (run?.id !== next.id) {
     clearRun()
     showInvoice(next.invoiceId)
+  }
+  if (run && next.id === run.id && cursor > 0) {
+    next.events = [...run.events, ...next.events.filter(event => event.sequence > cursor)]
   }
   run = next
   if (next.scenario === 'clean' && !next.comparison) desk.profiles = next.profiles
@@ -568,6 +587,21 @@ element('return').addEventListener('click', () => {
     sessionStorage.setItem('dockproof-view', 'invoice')
     await loadDesk()
     runButton.focus({ preventScroll: true })
+  })
+})
+element('follow').addEventListener('click', () => {
+  if (!online || active()) return
+  void command(async () => {
+    const { id } = await request(`/api/runs/${run.id}/follow-up`, {})
+    sessionStorage.setItem('dockproof-view', id)
+    applyRun(await request('/api/runs/' + id))
+  })
+})
+element('previous').addEventListener('click', () => {
+  if (!online || active()) return
+  void command(async () => {
+    sessionStorage.setItem('dockproof-view', run.previousId)
+    await loadDesk()
   })
 })
 element('replay').addEventListener('click', () => {

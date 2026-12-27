@@ -15,6 +15,7 @@ interface ProfileView extends Profile {
 
 interface RunView extends RunSnapshot {
   readonly scenario: string
+  readonly previousId?: string
   readonly profiles: readonly ProfileView[]
   readonly scoreChanges: readonly ScoreChange[]
   readonly comparison?: { readonly original: ComparisonSide; readonly alternative: ComparisonSide }
@@ -29,6 +30,8 @@ interface ScoreChange {
 
 interface StoredRun {
   readonly key: string
+  readonly previousId?: string
+  finishedScores?: readonly ScoreChange[]
   readonly handle: RunHandle
   readonly session: AuditSession
   readonly subjects: Scenario['scoreSubjects']
@@ -58,6 +61,7 @@ export class DeskError extends Error {
 interface DeskSession {
   readonly inspect: () => DeskView
   readonly start: (key: string, invoiceId?: string) => { readonly id: string }
+  readonly followUp: (id: string) => { readonly id: string }
   readonly replay: (id: string) => { readonly id: string }
   readonly poll: (id: string, after: number) => RunView
   readonly stop: (id: string) => RunView
@@ -81,9 +85,10 @@ function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
   return {
     ...snapshot,
     scenario: run.key,
+    previousId: run.previousId,
     events: snapshot.events.filter(({ sequence }) => sequence > after),
     profiles: run.finishedProfiles ?? viewProfiles(run.session, run.subjects),
-    scoreChanges: run.startingScores.map(({ actorId, skill, before }) => ({
+    scoreChanges: run.finishedScores ?? run.startingScores.map(({ actorId, skill, before }) => ({
       actorId, skill, before, after: run.session.getReputation(actorId, skill).score,
     })),
     comparison: run.original === undefined
@@ -125,6 +130,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
     runs.set(id, run)
     void run.handle.completion.then(() => {
       run.finishedProfiles = viewProfiles(run.session, run.subjects)
+      run.finishedScores = viewRun(run, run.handle.inspect()).scoreChanges
       if (activeRunId === id) activeRunId = null
       if (runs.size > historyLimit) {
         const oldest = runs.keys().next()
@@ -149,6 +155,23 @@ export function createDeskSession(clock: RunClock): DeskSession {
       }))
       const handle = session.start(scenario?.input ?? invoice)
       return register({ key, handle, session, subjects, startingScores })
+    },
+    followUp(id) {
+      if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
+      const parent = getRun(id)
+      const { key, session, subjects } = parent
+      const result = parent.handle.inspect().result
+      const eligible = (key === 'bad-work' && result?.reason === 'wrong-amount')
+        || (key === 'farming' && result?.state === 'completed')
+      if (!eligible || parent.original || parent.previousId) throw new DeskError(409, 'No follow-up available.')
+      const previous = [...runs.values()].findLast(run => run.previousId === id)
+      if (previous && previous.handle.inspect().state !== 'stopped') return { id: previous.handle.inspect().id }
+      const startingScores = subjects.map(({ actorId, skill }) => ({
+        actorId, skill, before: session.getReputation(actorId, skill).score,
+      }))
+      const input = parent.handle.captureReplay()?.input
+      if (!input) throw new DeskError(409, 'Missing task evidence.')
+      return register({ key, handle: session.start(input), session, subjects, startingScores, previousId: id })
     },
     replay(id) {
       const parent = getRun(id)

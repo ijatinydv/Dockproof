@@ -83,5 +83,14 @@ if (scenario === undefined) {
       && exclusion?.reason === 'below-floor' && next.result?.state === 'completed'
       && next.result.quote.deltaCents === followUp.deltaCents
   }
+  if (matches && key === 'farming') {
+    console.log('\nRepeat the same invoice with a fresh run ID')
+    const repeated = await session.start(input).completion
+    printRun(repeated)
+    const credits = repeated.events.filter(event => event.kind === 'reputation')
+    matches = repeated.state === 'completed' && credits.length === scoreSubjects.length
+      && credits.every(event => event.decision === 'duplicate' && event.scoreChange === 0)
+    console.log(matches ? 'Duplicate credit blocked.' : 'Unexpected repeat result.')
+  }
   if (!matches) process.exitCode = 1
 }

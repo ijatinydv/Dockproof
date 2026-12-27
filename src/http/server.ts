@@ -78,6 +78,7 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
       const { pathname } = url
       const runId = /^\/api\/runs\/([^/]+)$/.exec(pathname)?.[1]
       const stopId = /^\/api\/runs\/([^/]+)\/stop$/.exec(pathname)?.[1]
+      const followId = /^\/api\/runs\/([^/]+)\/follow-up$/.exec(pathname)?.[1]
       const replayId = /^\/api\/runs\/([^/]+)\/replay$/.exec(pathname)?.[1]
 
       if (request.method === 'GET') {
@@ -103,10 +104,11 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
           }
           return sendJson(response, 202, desk.start(command.scenario, command.invoiceId))
         }
-        if (pathname === '/api/reset' || stopId !== undefined || replayId !== undefined) {
+        if (pathname === '/api/reset' || stopId !== undefined || replayId !== undefined || followId !== undefined) {
           if (Object.keys(await readCommand(request)).length !== 0) {
             throw new DeskError(400, 'This command takes no fields.')
           }
+          if (followId !== undefined) return sendJson(response, 202, desk.followUp(followId))
           if (replayId !== undefined) return sendJson(response, 202, desk.replay(replayId))
           return sendJson(response, 200, stopId === undefined ? desk.reset() : desk.stop(stopId))
         }

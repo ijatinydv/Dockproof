@@ -155,3 +155,29 @@ test('only known invoices are selectable and challenges retain fixed evidence', 
     await fields(await post('/api/runs', JSON.stringify(command)), 400)
   }
 })
+
+test('recovery uses the live penalty, keeps the rejection and does not reward retries twice', async context => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"bad-work"}'), 202)
+  const path = '/api/runs/' + id
+  const original = await fields(await get(path))
+  const recovered = await fields(await post(path + '/follow-up'), 202)
+  const audit = await fields(await get('/api/runs/' + recovered.id))
+  assert.equal(audit.state, 'completed')
+  assert.deepEqual(audit.scoreChanges.map(s => [s.actorId, s.before, s.after]), [['anchor', 35, 35], ['gauge', 50, 54]])
+  assert.deepEqual(await fields(await get(path)), original)
+  assert.deepEqual(await fields(await post(path + '/follow-up'), 202), recovered)
+  await fields(await post('/api/runs/' + recovered.id + '/follow-up'), 409)
+})
+
+test('the farming exercise accepts the audit but denies every duplicate credit', async context => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"farming"}'), 202)
+  const repeat = await fields(await post('/api/runs/' + id + '/follow-up'), 202)
+  const result = await fields(await get('/api/runs/' + repeat.id))
+  assert.equal(result.state, 'completed')
+  assert.equal(result.scoreChanges.length, 3)
+  assert.ok(result.scoreChanges.every(s => s.before === 54 && s.after === 54))
+  const clean = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  await fields(await post('/api/runs/' + clean.id + '/follow-up'), 409)
+})
