@@ -114,6 +114,21 @@ test('the replay route returns independent comparison data without altering the 
   await fields(await post(`/api/runs/${forkId}/replay`), 409)
 })
 
+test('a finished audit keeps its recorded profile scores after a later audit', async (context) => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  const route = `/api/runs/${id}`
+  const finished = await fields(await get(route))
+  assert.equal(finished.profiles.find(({ id }) => id === 'gauge')?.scores.expedited?.score, 54)
+
+  await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  const liveDirectory = await fields(await get('/api/profiles'))
+  assert.equal(liveDirectory.profiles.find(({ id }) => id === 'gauge')?.scores.expedited?.score, 58)
+
+  assert.deepEqual((await fields(await get(route))).profiles, finished.profiles)
+  assert.deepEqual((await fields(await post(`${route}/stop`))).profiles, finished.profiles)
+})
+
 test('challenge profiles are scoped to their run and the desk retains only 30 finished jobs', async (context) => {
   const { get, post } = await openDesk(context)
   const { id } = await fields(await post('/api/runs', '{"scenario":"impersonation"}'), 202)

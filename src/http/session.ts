@@ -33,6 +33,7 @@ interface StoredRun {
   readonly subjects: Scenario['scoreSubjects']
   readonly startingScores: readonly Omit<ScoreChange, 'after'>[]
   readonly original?: ComparisonSide
+  finishedProfiles?: readonly ProfileView[]
 }
 
 interface DeskView {
@@ -79,7 +80,7 @@ function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
     ...snapshot,
     scenario: run.key,
     events: snapshot.events.filter(({ sequence }) => sequence > after),
-    profiles: viewProfiles(run.session, run.subjects),
+    profiles: run.finishedProfiles ?? viewProfiles(run.session, run.subjects),
     scoreChanges: run.startingScores.map(({ actorId, skill, before }) => ({
       actorId, skill, before, after: run.session.getReputation(actorId, skill).score,
     })),
@@ -120,6 +121,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
     activeRunId = id
     runs.set(id, run)
     void run.handle.completion.then(() => {
+      run.finishedProfiles = viewProfiles(run.session, run.subjects)
       if (activeRunId === id) activeRunId = null
       if (runs.size > historyLimit) {
         const oldest = runs.keys().next()
