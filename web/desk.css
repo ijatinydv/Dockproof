@@ -157,6 +157,24 @@ summary { cursor: pointer; min-height: 44px; padding: 10px 0; scroll-margin-top:
 .draft { padding: 18px 20px 22px; border-top: 1px solid var(--line); }
 .draft h3 { font: 400 1.3rem var(--editorial); margin-bottom: 10px; }
 #draft-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comparison { margin-top: 20px; border: 1px solid var(--line); border-top: 3px solid var(--accent); background: var(--paper); }
+.comparison-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.comparison-table th, .comparison-table td {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.comparison-table th:first-child { width: 21%; }
+.comparison-table tr:last-child > * { border-bottom: 0; }
+.comparison-table tbody th { color: var(--muted); font-weight: 600; }
+.comparison-table ul { margin: 0; padding: 0; list-style: none; }
+.comparison-table li + li { margin-top: 5px; }
+.comparison-table .source-link { display: block; text-align: left; overflow-wrap: anywhere; }
+.comparison-table .comparison-changed { background: var(--wash); }
+.comparison-pending { padding: 12px 20px; color: var(--muted); }
+.replay-actions { border-top: 1px solid var(--line); padding: 13px 20px; }
 .challenges {
   display: flex;
   align-items: center;
@@ -234,4 +252,7 @@ dialog::backdrop { background: rgb(24 38 34 / .45); }
   .event-body { padding-left: 0; }
   .challenge-result { padding-inline: 14px; }
   .challenge-actions { gap: 6px; }
+  .comparison-table { font-size: .875rem; }
+  .comparison-table th, .comparison-table td { padding-inline: 7px; }
+  .replay-actions { padding-inline: 14px; }
 }

@@ -4,6 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { createDeskServer } from '../src/http/server.ts'
+import type { ComparisonSide } from '../src/runtime/replay.ts'
 import type { RunClock } from '../src/runtime/run.ts'
 
 const immediateClock: RunClock = { pause: async () => {} }
@@ -13,10 +14,12 @@ interface ResponseFields {
   readonly id: string
   readonly state: string
   readonly activeRunId: string | null
+  readonly latestCleanRunId: string | null
   readonly error: string
   readonly events: readonly { readonly sequence: number; readonly kind: string }[]
   readonly profiles: readonly { readonly id: string; readonly scores: { readonly expedited?: { readonly score: number } } }[]
   readonly scoreChanges: readonly { readonly actorId: string; readonly before: number; readonly after: number }[]
+  readonly comparison?: { readonly original: ComparisonSide; readonly alternative: ComparisonSide }
 }
 
 async function openDesk(context: TestContext, clock = immediateClock): Promise<{
@@ -83,11 +86,32 @@ test('the desk rejects overlapping starts and resets, and stop is idempotent', a
   assert.equal((await fields(await get('/api/profiles'))).activeRunId, id)
   await fields(await post('/api/runs', '{"scenario":"reviews"}'), 409)
   await fields(await post('/api/reset'), 409)
+  await fields(await post(`/api/runs/${id}/replay`), 409)
   const stopped = await fields(await post(`/api/runs/${id}/stop`))
   assert.equal(stopped.state, 'stopped')
   assert.equal(stopped.events.filter(({ kind }) => kind === 'terminal').length, 1)
   assert.deepEqual(await fields(await post(`/api/runs/${id}/stop`)), stopped)
   assert.equal((await fields(await post('/api/reset'))).activeRunId, null)
+})
+
+test('the replay route returns independent comparison data without altering the original audit', async (context) => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  const route = `/api/runs/${id}`
+  const before = await fields(await get(route))
+  await fields(await post(`${route}/replay`, '{"checker":"spare"}'), 400)
+  const { id: forkId } = await fields(await post(`${route}/replay`), 202)
+  assert.notEqual(forkId, id)
+  const fork = await fields(await get(`/api/runs/${forkId}?after=9`))
+  assert.ok(fork.comparison)
+  const { original, alternative } = fork.comparison
+  assert.equal(original.discovery?.kind, 'selected')
+  assert.equal(alternative.discovery?.kind, 'selected')
+  assert.deepEqual([original.discovery.winner.id, alternative.discovery.winner.id], ['gauge', 'spare'])
+  assert.deepEqual([original.pricing?.quote?.deltaCents, alternative.pricing?.quote?.deltaCents], [5_000, 5_000])
+  assert.equal((await fields(await get('/api/profiles'))).latestCleanRunId, id)
+  assert.deepEqual(await fields(await get(route)), before)
+  await fields(await post(`/api/runs/${forkId}/replay`), 409)
 })
 
 test('challenge profiles are scoped to their run and the desk retains only 30 finished jobs', async (context) => {

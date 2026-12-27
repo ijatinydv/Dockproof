@@ -33,6 +33,13 @@
       </div>
     </section>
     <p id="notice" role="status" class="notice" hidden></p>
+    <section id="comparison" class="comparison" aria-labelledby="comparison-heading" hidden>
+      <div class="panel-heading">
+        <h2 id="comparison-heading" tabindex="-1">Second-checker comparison</h2>
+        <button id="back-original" class="quiet" type="button">Back to original</button>
+      </div>
+      <div id="comparison-content"></div>
+    </section>
     <div class="work-area">
       <section class="sheet" aria-labelledby="invoice-heading">
         <div class="panel-heading"><h2 id="invoice-heading">Invoice</h2><span class="eyebrow">USD</span></div>
@@ -65,6 +72,9 @@
           <h3 id="draft-heading">Local draft</h3>
           <div id="draft-text"></div>
         </section>
+        <div id="replay-actions" class="replay-actions" hidden>
+          <button id="replay" class="quiet challenge" type="button">Try another checker</button>
+        </div>
       </section>
     </div>
     <section class="challenges" aria-labelledby="challenges-heading">

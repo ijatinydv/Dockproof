@@ -1,6 +1,8 @@
 import { dp104 } from '../../fixtures/invoices.ts'
 import type { Profile, Skill } from '../network/profiles.ts'
 import type { SkillReputation } from '../network/reputation.ts'
+import { startReplay, summarizeComparison } from '../runtime/replay.ts'
+import type { ComparisonSide } from '../runtime/replay.ts'
 import { createAuditSession } from '../runtime/run.ts'
 import type { AuditSession, RunClock, RunHandle, RunSnapshot } from '../runtime/run.ts'
 import { createScenario, scenarioKeys } from '../scenarios/catalog.ts'
@@ -14,6 +16,7 @@ interface RunView extends RunSnapshot {
   readonly scenario: string
   readonly profiles: readonly ProfileView[]
   readonly scoreChanges: readonly ScoreChange[]
+  readonly comparison?: { readonly original: ComparisonSide; readonly alternative: ComparisonSide }
 }
 
 interface ScoreChange {
@@ -29,6 +32,7 @@ interface StoredRun {
   readonly session: AuditSession
   readonly subjects: Scenario['scoreSubjects']
   readonly startingScores: readonly Omit<ScoreChange, 'after'>[]
+  readonly original?: ComparisonSide
 }
 
 interface DeskView {
@@ -51,6 +55,7 @@ export class DeskError extends Error {
 interface DeskSession {
   readonly inspect: () => DeskView
   readonly start: (key: string) => { readonly id: string }
+  readonly replay: (id: string) => { readonly id: string }
   readonly poll: (id: string, after: number) => RunView
   readonly stop: (id: string) => RunView
   readonly reset: () => DeskView
@@ -78,6 +83,8 @@ function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
     scoreChanges: run.startingScores.map(({ actorId, skill, before }) => ({
       actorId, skill, before, after: run.session.getReputation(actorId, skill).score,
     })),
+    comparison: run.original === undefined
+      ? undefined : { original: run.original, alternative: summarizeComparison(snapshot) },
   }
 }
 
@@ -94,7 +101,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
       profiles: viewProfiles(clean),
       activeRunId,
       latestRunId: [...runs.keys()].at(-1) ?? null,
-      latestCleanRunId: [...runs].findLast(([, { key }]) => key === 'clean')?.[0] ?? null,
+      latestCleanRunId: [...runs].findLast(([, run]) => run.key === 'clean' && run.original === undefined)?.[0] ?? null,
     }
   }
 
@@ -108,20 +115,11 @@ export function createDeskSession(clock: RunClock): DeskSession {
     throw new DeskError(404, 'Unknown audit run.')
   }
 
-  function start(key: string): { readonly id: string } {
-    if (!scenarioKeys.includes(key)) throw new DeskError(400, 'Unknown scenario.')
-    if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
-    const scenario = key === 'clean' ? undefined : createScenario(key, runtimeOptions)
-    const session = scenario?.session ?? clean
-    const subjects = scenario?.scoreSubjects ?? []
-    const startingScores = subjects.map(({ actorId, skill }) => ({
-      actorId, skill, before: session.getReputation(actorId, skill).score,
-    }))
-    const handle = session.start(scenario?.input ?? dp104)
-    const { id } = handle.inspect()
+  function register(run: StoredRun): { readonly id: string } {
+    const { id } = run.handle.inspect()
     activeRunId = id
-    runs.set(id, { key, handle, session, subjects, startingScores })
-    void handle.completion.then(() => {
+    runs.set(id, run)
+    void run.handle.completion.then(() => {
       if (activeRunId === id) activeRunId = null
       if (runs.size > historyLimit) {
         const oldest = runs.keys().next()
@@ -133,7 +131,31 @@ export function createDeskSession(clock: RunClock): DeskSession {
 
   return {
     inspect,
-    start,
+    start(key) {
+      if (!scenarioKeys.includes(key)) throw new DeskError(400, 'Unknown scenario.')
+      if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
+      const scenario = key === 'clean' ? undefined : createScenario(key, runtimeOptions)
+      const session = scenario?.session ?? clean
+      const subjects = scenario?.scoreSubjects ?? []
+      const startingScores = subjects.map(({ actorId, skill }) => ({
+        actorId, skill, before: session.getReputation(actorId, skill).score,
+      }))
+      const handle = session.start(scenario?.input ?? dp104)
+      return register({ key, handle, session, subjects, startingScores })
+    },
+    replay(id) {
+      const parent = getRun(id)
+      if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
+      const fork = startReplay(parent.handle.captureReplay(), runtimeOptions)
+      if (fork.kind !== 'started') {
+        throw new DeskError(409, fork.kind === 'incompatible'
+          ? 'This audit used an incompatible policy version.' : 'This audit has no available checker snapshot.')
+      }
+      return register({
+        key: parent.key, handle: fork.handle, session: fork.session, subjects: parent.subjects,
+        startingScores: [], original: summarizeComparison(parent.handle.inspect()),
+      })
+    },
     poll(id, after) {
       const run = getRun(id)
       return viewRun(run, run.handle.inspect(), after)

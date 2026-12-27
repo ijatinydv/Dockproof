@@ -12,6 +12,8 @@ const reasons = {
   self: 'Requester', 'wrong-skill': 'Skill mismatch', 'same-owner': 'Same owner',
   'permission-denied': 'Permission denied', disabled: 'Disabled', 'below-floor': 'Below 40-point floor',
   'no-checker': 'No checker qualified', 'no-writer': 'No writer qualified',
+  'no-alternative-checker': 'No other checker qualified on the original scores',
+  'original-checker': 'Original checker excluded for comparison',
   'identity-mismatch': 'Claimed identity differs from the sender',
   'unauthorized-endorsement': 'Peer endorsements are unauthorized',
   'wrong-amount': 'Submitted amounts disagree with the sources',
@@ -254,7 +256,95 @@ function active() {
 }
 
 function challengeView() {
-  return run !== undefined && run.scenario !== 'clean'
+  return run !== undefined && run.scenario !== 'clean' && run.comparison === undefined
+}
+
+function eligibility(side) {
+  if (!side.discovery) return document.createTextNode('—')
+  const details = node('details')
+  const list = node('ul')
+  const { candidates, exclusions, winner } = side.discovery
+  for (const candidate of [...candidates, ...exclusions]) {
+    const reason = candidate.reason ? describe(candidate.reason) : orderingReason(candidate, winner)
+    list.append(node('li', `${profileName(candidate.id)} · ${candidate.score} · ${reason}`))
+  }
+  details.append(node('summary', 'Why this choice'), list)
+  return details
+}
+
+function scoreCells(original, alternative) {
+  const key = ({ actorId, skill }) => `${actorId}/${skill}`
+  const originalScores = new Map(original.scores.map((score) => [key(score), score]))
+  const alternativeScores = new Map(alternative.scores.map((score) => [key(score), score]))
+  const entries = new Map([...originalScores, ...alternativeScores])
+  const lists = [node('ul'), node('ul')]
+  for (const [id, score] of entries) {
+    const before = originalScores.get(id)?.after ?? score.before
+    const after = alternativeScores.get(id)?.after ?? score.before
+    const label = `${profileName(score.actorId)} · ${score.skill}`
+    const className = before === after ? undefined : 'comparison-changed'
+    lists[0].append(node('li', `${label} ${score.before} → ${before}`, className))
+    lists[1].append(node('li', `${label} ${score.before} → ${after}`, className))
+  }
+  return entries.size ? lists : ['—', '—']
+}
+
+function comparisonTable({ original, alternative }) {
+  const table = node('table', undefined, 'comparison-table')
+  const header = table.createTHead().insertRow()
+  for (const column of ['Decision', 'Original audit', 'Comparison']) {
+    const heading = node('th', column)
+    heading.scope = 'col'
+    header.append(heading)
+  }
+  const body = table.createTBody()
+  function row(label, values, changed = false) {
+    const entry = body.insertRow()
+    const heading = node('th', label)
+    heading.scope = 'row'
+    entry.append(heading)
+    for (const value of values) {
+      const cell = entry.insertCell()
+      cell.append(value)
+      if (changed) cell.classList.add('comparison-changed')
+    }
+  }
+  function compare(label, read) {
+    const values = [read(original), read(alternative)]
+    row(label, values, values[0] !== values[1])
+  }
+  compare('Checker', (side) => side.discovery?.winner ? profileName(side.discovery.winner.id) : 'No eligible checker')
+  row('Eligibility', [eligibility(original), eligibility(alternative)])
+  compare('Outcome', (side) => side.reason ? describe(side.reason) : states[side.state])
+  compare('Allowed', (side) => side.pricing?.quote ? money(side.pricing.quote.allowedCents) : '—')
+  compare('Verified difference', (side) => {
+    const cents = side.pricing?.quote?.deltaCents ?? side.pricing?.priceComparison?.expectedDeltaCents
+    return cents === undefined ? '—' : money(cents)
+  })
+  if (original.pricing?.priceComparison || alternative.pricing?.priceComparison) {
+    compare('Rejected claim', (side) => side.pricing?.priceComparison ? money(side.pricing.priceComparison.claimedDeltaCents) : '—')
+  }
+  row('Evidence', [original, alternative].map((side) => {
+    const evidence = node('div')
+    evidence.append(...(side.pricing?.evidenceReferences.map(sourceLink) ?? ['—']))
+    return evidence
+  }))
+  row('Reputation', scoreCells(original, alternative))
+  return table
+}
+
+function renderComparison() {
+  const panel = element('comparison')
+  const content = element('comparison-content')
+  panel.hidden = run?.comparison === undefined
+  if (panel.hidden) return
+  if (active()) {
+    if (content.childElementCount === 0) {
+      content.append(node('p', 'Comparing with the original inputs and a separate score ledger.', 'comparison-pending'))
+    }
+  } else if (!content.querySelector('table')) {
+    content.replaceChildren(comparisonTable(run.comparison))
+  }
 }
 
 function renderChallengeResult() {
@@ -286,7 +376,8 @@ function renderChallengeResult() {
 function controls() {
   const nextStatus = !online ? (desk ? 'Reconnecting' : 'Connecting') : run ? states[run.state] : 'Idle'
   if (element('run-status').textContent !== nextStatus) element('run-status').textContent = nextStatus
-  element('network-name').textContent = challengeView() ? `${challengeNames[run.scenario]} · Test network` : 'Test network'
+  element('network-name').textContent = run?.comparison ? 'Comparison · Test network'
+    : challengeView() ? `${challengeNames[run.scenario]} · Test network` : 'Test network'
   runButton.textContent = active() ? 'Stop' : challengeView() ? 'Retry challenge' : 'Run audit'
   runButton.disabled = !desk
   const unavailable = pending || !online
@@ -296,6 +387,9 @@ function controls() {
   returnButton.hidden = !challengeView()
   returnButton.setAttribute('aria-disabled', String(unavailable || active()))
   for (const button of challengeButtons) button.setAttribute('aria-disabled', String(unavailable || active()))
+  element('replay-actions').hidden = !run?.replayEligible
+  element('replay').setAttribute('aria-disabled', String(unavailable || active()))
+  element('back-original').setAttribute('aria-disabled', String(unavailable || active()))
   document.body.classList.toggle('running', active())
 }
 
@@ -306,6 +400,8 @@ function clearRun() {
   element('events').replaceChildren()
   element('draft').hidden = true
   element('challenge-result').hidden = true
+  element('comparison').hidden = true
+  element('comparison-content').replaceChildren()
   element('register-empty').hidden = false
   element('register-run').textContent = 'Awaiting run'
   for (const details of sources.values()) details.classList.remove('selected')
@@ -328,6 +424,7 @@ function applyRun(next) {
     element('draft').hidden = false
   }
   renderChallengeResult()
+  renderComparison()
   if (element('profiles').open) renderDirectory()
   controls()
 }
@@ -367,11 +464,17 @@ async function loadDesk() {
   const next = await request('/api/profiles')
   if (!desk) renderInvoice(next.invoice)
   desk = next
-  const invoiceView = sessionStorage.getItem('dockproof-view') === 'invoice'
-  const id = desk.activeRunId ?? (invoiceView ? desk.latestCleanRunId : desk.latestRunId)
+  const view = sessionStorage.getItem('dockproof-view')
+  const id = desk.activeRunId ?? (view === 'invoice' ? desk.latestCleanRunId
+    : view?.startsWith('run-') ? view : desk.latestRunId)
   if (id) {
     const after = id === run?.id ? cursor : 0
-    applyRun(await request(`/api/runs/${id}?after=${after}`))
+    try {
+      applyRun(await request(`/api/runs/${id}?after=${after}`))
+    } catch (error) {
+      if (view === id && error.status === 404) sessionStorage.setItem('dockproof-view', 'invoice')
+      throw error
+    }
   } else {
     clearRun()
   }
@@ -410,7 +513,7 @@ runButton.addEventListener('click', () => {
       applyRun(await request(`/api/runs/${run.id}/stop`, {}))
       return
     }
-    await startRun(run?.scenario ?? 'clean')
+    await startRun(challengeView() ? run.scenario : 'clean')
   })
 })
 element('reset').addEventListener('click', () => {
@@ -435,6 +538,23 @@ element('return').addEventListener('click', () => {
     sessionStorage.setItem('dockproof-view', 'invoice')
     await loadDesk()
     runButton.focus({ preventScroll: true })
+  })
+})
+element('replay').addEventListener('click', () => {
+  if (!online || !run?.replayEligible || active()) return
+  void command(async () => {
+    sessionStorage.setItem('dockproof-view', 'latest')
+    const { id } = await request(`/api/runs/${run.id}/replay`, {})
+    applyRun(await request(`/api/runs/${id}`))
+    element('comparison-heading').focus()
+  })
+})
+element('back-original').addEventListener('click', () => {
+  if (!online || !run?.comparison || active()) return
+  void command(async () => {
+    sessionStorage.setItem('dockproof-view', run.comparison.original.id)
+    await loadDesk()
+    element('replay').focus()
   })
 })
 element('directory').addEventListener('click', () => {
