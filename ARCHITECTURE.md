@@ -68,13 +68,14 @@ Freeze inputs, profile set, score snapshot and policy version at start. A compar
 
 **Recovery** starts a fresh attempt in the same isolated challenge session. The 35-point checker fails normal eligibility. **Comparison** excludes the original checker in a separate fork using the old scores. Both keep the first report intact. Repeating a completed follow-up request returns the retained child. A stopped child can be retried.
 
-## Local interface
+## HTTP interface
 
-Bind to loopback. Serve an explicit list of web files. Accept only same-origin browser commands with bounded JSON bodies and allowlisted fixture names. Return readable errors without stack traces. Keep CLI and browser results aligned.
+Bind to loopback locally. With a configured HTTPS origin, listen on all interfaces behind the TLS proxy and require the configured host and origin. Serve an explicit list of web files. Accept only same-origin browser commands with bounded JSON bodies and allowlisted fixture names. Return readable errors without stack traces. Keep CLI and browser results aligned.
 
 | Method and path | Contract |
 | --- | --- |
-| GET /api/profiles | Public profiles, skills, permissions, current scores |
+| GET /healthz | Process health, no visitor allocation |
+| GET /api/profiles | Start or resume an anonymous browser session and return its desk |
 | POST /api/runs | Scenario clean, impersonation, reviews, bad-work or farming. Optional invoiceId for clean only. Return 202 and run ID |
 | POST /api/trials | Run an isolated synthetic invoice with service, note (1–160 characters) and integer cents (1–99,999,999) |
 | POST /api/runs/:id/follow-up | Recover a rejected bad-work run or repeat a credited farming run in its existing session |
@@ -83,4 +84,6 @@ Bind to loopback. Serve an explicit list of web files. Accept only same-origin b
 | POST /api/runs/:id/replay | Fork eligible finished run and exclude its selected checker |
 | POST /api/reset | Reset idle session to baseline |
 
-Poll at 300 ms while active, deduplicate by sequence and stop on terminal state. Reject malformed inputs with 400, unknown runs with 404 and conflicting starts with 409. Limit stored runs to the most recent 30 finished jobs plus active comparisons. Provide a clear expired-run message. Keep the simulator local. Public hosting would require real session isolation, authenticated enrollment, abuse controls and durable storage.
+Poll at 300 ms while active, deduplicate by sequence and stop on terminal state. Reject malformed inputs with 400, unknown runs with 404 and conflicting starts with 409. Limit stored runs to the most recent 30 finished jobs plus active comparisons. Provide a clear expired-run message. The visitor registry in src/http/visitors.ts binds a random opaque cookie to one in-memory desk. The public cookie uses Secure, HttpOnly, SameSite Strict and a host-only scope. Other tabs in the same browser profile share that session. Reset affects only that desk. Expired commands return 401 and the UI obtains a new desk without replaying the command.
+
+One instance retains up to 120 visitors with a 20-minute idle timeout. A full registry returns 503. Each visitor has 60 commands per minute before a 429. Stop stays available. These are demo safeguards, not a distributed abuse prevention system. In-memory history disappears on process replacement. See [deployment notes](docs/deployment.md).

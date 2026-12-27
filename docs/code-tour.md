@@ -17,6 +17,8 @@ Start at the failing test, follow one call into the owning module, change the ru
 | Stop a run or inspect its events | src/runtime/run.ts and src/runtime/events.ts | control.test.ts |
 | Add an attack | src/scenarios/catalog.ts and src/cli.ts | attacks.test.ts |
 | Compare partners | src/runtime/replay.ts | replay.test.ts |
+| Change visitor expiry, capacity or throttling | src/http/visitors.ts | visitors.test.ts |
+| Change hosting, origin validation or health checks | render.yaml and src/http/server.ts | visitors.test.ts and smoke.mjs |
 | Add a route or change the desk's run history | src/http/server.ts and src/http/session.ts | http.test.ts |
 | Change the six invoices or custom case | fixtures/invoices.ts and src/http/session.ts | teamwork.test.ts and http.test.ts |
 | Change duplicate credit or replay eligibility | src/network/reputation.ts and src/runtime/run.ts | teamwork.test.ts and replay.test.ts |

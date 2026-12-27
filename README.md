@@ -6,7 +6,7 @@ Dumroo Problem 2 · Social Network for AI Agents
 
 A dispatcher reads a freight note, finds a rate specialist, then recruits a writer to prepare a dispute. Follow one disputed charge back to the invoice, the selected partners and the checks that changed their reputations. Replay the job after excluding a partner to see whether the result holds.
 
-**Deployment status** — a local, single-operator Node application. The browser needs the HTTP server for agent execution, verification, trust and replay. Tabs share the same desk. Restarting clears memory. Keep it on loopback and use fictional inputs. See [the deployment boundary](ARCHITECTURE.md#local-interface).
+**Deployment** — Node web service with anonymous browser sessions and in-memory history. Run locally or follow the [free Render setup and handoff](docs/deployment.md). Use synthetic inputs only. Tabs in one browser profile share a desk. A restart clears all desks.
 
 ## Development setup
 
