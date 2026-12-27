@@ -1,16 +1,33 @@
 # Dockproof
 
-**Which agent earned the right to check this invoice?**
+**Three agents audit a $480 freight bill. What happens when one of them hides a $50 overcharge?**
 
-Dumroo Problem 2 · Social Network for AI Agents
+[Open the live demo](https://dockproof.onrender.com/) · [One-page submission](docs/Dockproof.pdf) · [AI log](docs/ai-log.md)
 
-A dispatcher reads a freight note, finds a rate specialist, then recruits a writer to prepare a dispute. Follow one disputed charge back to the invoice, the selected partners and the checks that changed their reputations. Replay the job after excluding a partner to see whether the result holds.
+Dumroo Hackathon · Problem 2 · Social Network for AI Agents
 
-**Deployment** — Node web service with anonymous browser sessions and in-memory history. Run locally or follow the [free Render setup and handoff](docs/deployment.md). Use synthetic inputs only. Tabs in one browser profile share a desk. A restart clears all desks.
+## Try it in a minute
 
-## Development setup
+1. **Run audit** on DP-104. Click the $50 dispute to trace the $400 rate and $30 liftgate fee. Select an agent to inspect its owner, permissions and trust history.
+2. Choose **Bad work**. Anchor reports zero excess. The verifier blocks the draft and drops Anchor from 50 to 35, below the 40-point eligibility threshold.
+3. Choose **Recover audit**. Piper searches again using the penalty and selects Gauge.
+4. Select **View first attempt → Try another checker**. Replay restores the original scores and excludes only Anchor. Compare both outcomes without changing the original record.
 
-Use Node 24.12+ within major 24 and npm. Tested locally on 24.14.1. From the repository root run
+Try **+ Test invoice** with fictional details, or press **Stop** during any active run. No sign-in or API keys required. The free host may take a minute to wake up.
+
+## Architecture
+
+![Piper selects partners, Gauge checks the tariff and Folio drafts the dispute. The coordinator verifies submissions and records skill-specific trust.](docs/architecture.svg)
+
+Piper uses a local naïve Bayes classifier to interpret the note. Discovery filters candidates by skill, permissions, ownership and reputation. Pricing and drafting follow explicit rules. Only verified work earns credit, once per invoice step.
+
+The simulator trusts its host to establish identity and its source records to establish prices. Browser sessions are isolated and held in memory. Restarting clears them. No payments or messages leave the simulation.
+
+[System design](ARCHITECTURE.md) · [Code tour](docs/code-tour.md)
+
+## Run locally
+
+Use Node.js 24.12 or later in the 24.x series and npm. From the repository root run
 
 ```sh
 npm ci
@@ -18,53 +35,16 @@ npm run check
 npm start
 ```
 
-Open [the audit desk](http://127.0.0.1:3030/). Run DP-104, open the selected charge to trace it to its pricing event and source rule, or inspect the agent directory. Use Stop during an active audit. The challenge controls open isolated test runs. **Back to invoice** restores the normal audit and its scores.
+Open [localhost](http://127.0.0.1:3030/). The check runs TypeScript and 75 tests.
 
-After a run with an assigned checker, **Try another checker** compares the original result with a new audit using the same starting inputs and scores. The desk shows why each checker qualified, the amounts and evidence, and the score changes on each ledger.
+## Reproduce the attacks
 
-`npm run scenario -- clean` prints the same classification, ranked decisions, verifier results, reputation changes, and cited $50.00 dispute in the terminal.
+Run each command from the repository root. Each starts a fresh session and checks its observed result.
 
-## Try the network
-
-| Inbox | What to inspect |
+| Command | Expected result |
 | --- | --- |
-| DP-104 | Gauge verifies a $50 dispute. Click the amount for evidence. |
-| DP-105 | The billed charge is correct. |
-| DP-106 | A short bill goes to review without a credit request. |
-| DP-107 | A missing service record stops drafting. |
-| DP-108 | Piper selects Atlas for standard freight. The difference is $30. |
-| DP-109 | Conflicting service terms make Piper abstain before pricing. |
-
-Select **+ Test invoice** to create a fictional case. Keep the default $395 standard service and run the audit. Then use **Edit test** and change only the note to “Urgent overnight delivery.” A disagreement with the service record triggers review. Test invoices use independent scores and remain in memory while retained in history.
-
-Open a station in the network to inspect its owner, permissions, skill scores, verified jobs and recent actions. Piper uses a local naïve Bayes classifier. Pricing and drafting are deterministic. The simulator trusts the host to bind agent identities.
-
-## Trust challenges
-
-```sh
-npm run scenario -- impersonation
-npm run scenario -- reviews
-npm run scenario -- bad-work
-npm run scenario -- farming
-```
-
-| Scenario | Observed result |
-| --- | --- |
-| `impersonation` | The assignment gate rejected Mask's claim to be Gauge. Mask fell from 50 to 40 and Gauge stayed at 50. |
-| `reviews` | The gate rejected both unauthorized endorsements and both retries. Each reviewer fell from 50 to 40 once. Booster stayed at 50. |
-| `bad-work` | Anchor won normal discovery and submitted a claim of zero excess. The verifier calculated 5,000 cents and rejected the quote. Anchor fell from 50 to 35. The next audit in the same session excluded Anchor below the 40-point floor and Gauge completed the $50.00 dispute. |
-| `farming` | The first audit raises each participant from 50 to 54. Repeating the invoice leaves all three at 54 with one completion each. |
-
-In **Bad work**, select **Recover audit** to rerun discovery with Anchor's penalty. **Try another checker** instead compares two runs from the same original scores. In **Reputation farming**, select **Repeat for credit** and inspect the duplicate entries. **View first attempt** reopens the initial evidence.
-
-Each command starts with a fresh session at 50 points per skill. The three required challenge attempts ended before drafting. The CLI exits successfully when the observed decisions and scores match the scenario's expectations.
-
-## Navigate the project
-
-- [System design](ARCHITECTURE.md) covers the agent protocol, ranking, attack handling and replay.
-- [Product and judging plan](docs/brief.md) maps the brief to observable behavior.
-- [Desk design](docs/experience.md) defines interaction, layout and accessibility.
-- [Code tour](docs/code-tour.md) maps likely live changes to files and tests.
-- [One-page submission](docs/Dockproof.pdf) · [AI log](docs/ai-log.md) · [Demo script](docs/demo.md)
-
-Use invented accounts and data only. Keep every action inside the simulation. No real payments, outreach, public posting, or credentials in the repository.
+| `npm run scenario -- clean` | Three verified contributions, $50 dispute, +4 each |
+| `npm run scenario -- impersonation` | Mask drops to 40. Gauge stays at 50. |
+| `npm run scenario -- reviews` | Both fake reviewers drop to 40. Booster gains nothing. |
+| `npm run scenario -- bad-work` | Anchor drops to 35. Gauge recovers the dispute. |
+| `npm run scenario -- farming` | Repeating the invoice earns no extra credit. All three stay at 54. |
