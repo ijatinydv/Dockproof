@@ -147,3 +147,11 @@ test('challenge profiles are scoped to their run and the desk retains only 30 fi
   assert.match((await fields(await get(`/api/runs/${id}`), 404)).error, /expired/i)
   assert.equal((await fields(await get('/api/runs/run-2'))).state, 'rejected')
 })
+
+test('only known invoices are selectable and challenges retain fixed evidence', async context => {
+  const { post } = await openDesk(context)
+  for (const command of [{ scenario: 'clean', invoiceId: 'DP-999' }, { scenario: 'clean', invoiceId: 1 },
+    { scenario: 'bad-work', invoiceId: 'DP-105' }]) {
+    await fields(await post('/api/runs', JSON.stringify(command)), 400)
+  }
+})

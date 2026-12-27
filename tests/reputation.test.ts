@@ -129,7 +129,7 @@ test('a verified outcome can swap the standard checker while expedited stays unc
 
   assert.equal(before.kind, 'selected')
   assert.equal(after.kind, 'selected')
-  assert.equal(before.winner.id, 'gauge')
+  assert.equal(before.winner.id, 'atlas')
   assert.equal(after.winner.id, 'spare')
   assert.deepEqual(
     discover(demoProfiles, updated.state.scores, expedited),

@@ -26,6 +26,7 @@ const reasons = {
   underbilled: 'The invoice underbills the authorized charge', dispute: 'Dispute verified', clear: 'Charge verified',
 }
 
+let selectedId = 'DP-104'
 let desk
 let run
 let cursor = 0
@@ -74,6 +75,13 @@ function addSource(label, references, lines) {
   details.append(node('summary', label), ...lines.map((line) => node('p', line)))
   element('sources').append(details)
   for (const reference of references) sources.set(reference, details)
+}
+
+function showInvoice(id) {
+  const item = desk.invoices.find(entry => entry.evidence.invoice.id === id) ?? desk.invoice
+  selectedId = item.evidence.invoice.id
+  element('inbox').value = selectedId
+  renderInvoice(item)
 }
 
 function renderInvoice(invoiceCase) {
@@ -386,6 +394,7 @@ function controls() {
   runButton.disabled = !desk
   const unavailable = pending || !online
   runButton.setAttribute('aria-disabled', String(unavailable))
+  element('inbox').disabled = unavailable || active() || !desk
   element('reset').disabled = unavailable || active()
   const returnButton = element('return')
   returnButton.hidden = !challengeView()
@@ -413,8 +422,12 @@ function clearRun() {
 }
 
 function applyRun(next) {
-  if (run?.id !== next.id) clearRun()
+  if (run?.id !== next.id) {
+    clearRun()
+    showInvoice(next.invoiceId)
+  }
   run = next
+  if (next.scenario === 'clean' && !next.comparison) desk.profiles = next.profiles
   element('register-run').textContent = next.id
   for (const event of next.events) {
     if (event.sequence <= cursor) continue
@@ -466,10 +479,13 @@ async function poll() {
 
 async function loadDesk() {
   const next = await request('/api/profiles')
-  if (!desk) renderInvoice(next.invoice)
   desk = next
+  const labels = { 'DP-104': 'Priority delivery', 'DP-105': 'Scheduled charge', 'DP-106': 'Short bill',
+    'DP-107': 'Incomplete record', 'DP-108': 'Economy delivery', 'DP-109': 'Unconfirmed service' }
+  element('inbox').replaceChildren(...desk.invoices.map(({ evidence }) =>
+    new Option(`${evidence.invoice.id} · ${labels[evidence.invoice.id]}`, evidence.invoice.id)))
   const view = sessionStorage.getItem('dockproof-view')
-  const id = desk.activeRunId ?? (view === 'invoice' ? desk.latestCleanRunId
+  const id = desk.activeRunId ?? (view?.startsWith('pick:') ? null : view === 'invoice' ? desk.latestCleanRunId
     : view?.startsWith('run-') ? view : desk.latestRunId)
   if (id) {
     const after = id === run?.id ? cursor : 0
@@ -481,7 +497,9 @@ async function loadDesk() {
     }
   } else {
     clearRun()
+    showInvoice(view?.startsWith('pick:') ? view.slice(5) : 'DP-104')
   }
+  element('inbox').value = selectedId
   online = true
 }
 
@@ -506,9 +524,16 @@ async function command(action) {
 
 async function startRun(scenario) {
   sessionStorage.setItem('dockproof-view', scenario === 'clean' ? 'invoice' : 'latest')
-  const { id } = await request('/api/runs', { scenario })
+  const { id } = await request('/api/runs', scenario === 'clean' ? { scenario, invoiceId: selectedId } : { scenario })
   applyRun(await request(`/api/runs/${id}`))
 }
+
+element('inbox').addEventListener('change', event => {
+  clearRun()
+  showInvoice(event.target.value)
+  sessionStorage.setItem('dockproof-view', 'pick:' + selectedId)
+  controls()
+})
 
 runButton.addEventListener('click', () => {
   if (!online) return
@@ -525,6 +550,7 @@ element('reset').addEventListener('click', () => {
     desk = await request('/api/reset', {})
     sessionStorage.setItem('dockproof-view', 'invoice')
     clearRun()
+    showInvoice('DP-104')
   })
 })
 for (const button of challengeButtons) {

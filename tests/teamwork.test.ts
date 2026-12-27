@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dp104, exactBill, missingSource, underbill } from '../fixtures/invoices.ts'
+import { dp104, exactBill, invoices, missingSource, underbill } from '../fixtures/invoices.ts'
 import { checkInvoice } from '../src/agents/checker.ts'
 import { createAuditSession } from '../src/runtime/run.ts'
 
@@ -84,4 +84,18 @@ test('thirteen runs of the same invoice produce one credit per contribution', as
       ['duplicate', 'duplicate', 'duplicate'])
   }
   assert.deepEqual(session.getReputation('gauge', 'expedited'), { score: 54, verifiedCompletions: 1 })
+})
+
+test('the inbox dispatches by note and stops before pricing ambiguous freight', async () => {
+  const session = createAuditSession()
+  const actual = []
+  for (const invoice of invoices) {
+    const run = await session.start(invoice).completion
+    const selection = run.events.find(e => e.kind === 'discovery')?.decision
+    actual.push([run.invoiceId, selection?.kind === 'selected' ? selection.winner.id : null, run.result?.reason])
+  }
+  assert.deepEqual(actual, [
+    ['DP-104', 'gauge', 'dispute'], ['DP-105', 'gauge', 'clear'], ['DP-106', 'gauge', 'underbilled'],
+    ['DP-107', 'gauge', 'missing-service-record'], ['DP-108', 'atlas', 'dispute'], ['DP-109', null, 'near-tie'],
+  ])
 })

@@ -35,7 +35,7 @@ test('invoice variants preserve the shipment note and represent missing evidence
 const gauge = getProfile(demoProfiles, 'gauge')
 
 function proposeQuote(evidence: InvoiceEvidence, service: Service = 'expedited'): QuoteProposal {
-  const proposal = checkInvoice(gauge, createCheckerInput(evidence, service))
+  const proposal = checkInvoice(getProfile(demoProfiles, 'spare'), createCheckerInput(evidence, service))
   assert.ok(proposal)
   return proposal
 }
