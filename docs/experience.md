@@ -4,24 +4,9 @@ Design direction — a freight clerk's paper invoice beside a live dispatch regi
 
 ## First frame
 
-```text
-Dockproof                         Agent directory   /   Reset
-─────────────────────────────────────────────────────────────
-DP-104    Freight invoice                 Test network · Idle
-Expedited delivery                         [ Run audit ]
-─────────────────────────────────────────────────────────────
-Invoice                           Dispatch register
-Billed                 $480.00    Ready to read the service note
-Allowed                      —    Partner selection is automatic
-Disputed                     —
-                                  Inspect a decision to see its proof
-Service note  ↗
-Rate sheet    ↗
-─────────────────────────────────────────────────────────────
-Challenge the network     Impersonation   Fake reviews   Bad work
-```
+The ink masthead contains Test invoice, Agent directory and Reset. A row below it opens four isolated challenges. The shipment inbox, live status and Run control sit above a two-column workspace. The left sheet emphasizes the verified difference. The right side shows the three handoffs and the available rate checkers, followed by an expandable register.
 
-Show actual inputs before Run. Leave derived amounts blank until checked. No marketing page, charts without data, modal onboarding, looping animation or decorative dashboard tiles. On desktop use a 1160px work area with a 5/7 split, 32px gutter, 16px body and 44px total. Align currency on the decimal. Name the simulated network at all times.
+On narrow screens the live route comes first, including the verified amount. Each comparison label occupies its own row above both values. Selecting an agent opens the directory at that profile.
 
 ## Decisions and recovery
 
@@ -29,7 +14,7 @@ Show actual inputs before Run. Leave derived amounts blank until checked. No mar
 - Select a verified charge to highlight the corresponding event and source rule. Select an event to reveal its inputs. After completion show the local draft and **Try another checker**. Compare two aligned columns with only changed fields emphasized. Show that the original score is unchanged.
 - Challenges are clearly labeled separate test runs. Each reveals the claimed action, observed response, score changes and evidence. Use text plus a distinct symbol for blocked, accepted and uncertain. Never prefill a success state. Include a path back to the original invoice.
 - On stop retain the last accepted event and say what was discarded. On no match show the failed filter. On disconnect say “Connection lost. Checking audit status…” and reconcile before enabling Run. On expired history offer a fresh run.
-- Below 760px stack the summary above the register, condense the invoice to billed and disputed rows, keep controls sticky and expand evidence inline. No horizontal page scroll at 375px. Use real buttons, visible focus, 44px tap areas, polite status announcements and reduced motion. Only transition the selected rule highlight for 150 ms.
+- Below 760px retain billed, allowed and disputed rows, keep controls sticky and expand evidence inline. No horizontal page scroll at 375px. Use real buttons, visible focus, 44px tap areas, polite status announcements and reduced motion. Only transition the selected rule highlight for 150 ms.
 
 ## Usability check
 

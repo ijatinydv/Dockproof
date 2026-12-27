@@ -1,6 +1,6 @@
 # Dockproof system design
 
-Status — implementation contract for Problem 2. All examples are synthetic. The local operator runs an isolated network of software agents. The operator can inspect, stop and repeat jobs. Only the agents choose partners.
+Dumroo Problem 2. All examples are synthetic. The local operator runs an isolated network of software agents. The operator can inspect, stop and repeat jobs. Only the agents choose partners.
 
 ## One process, two boundaries
 
@@ -30,7 +30,7 @@ Arrows between agents represent handoffs mediated by the coordinator. Every prop
 Invoice DP-104 bills 48,000 cents for an expedited shipment. The agreed expedited base is 40,000 cents plus one authorized 3,000 cent liftgate charge. The expected charge is 43,000 cents. A successful draft challenges **$50.00** and cites the invoice line, service record and rate rule. Store these inputs in separate fixture fields. Derive every displayed number. A matching charge closes as clear. Underbilling goes to review. Missing evidence or an ambiguous service goes to review without an invented credit.
 
 1. **Piper, dispatcher** reads the note and predicts standard or expedited service with a local multinomial naïve Bayes classifier. Train at startup on balanced invented labeled notes. Lowercase, tokenize words, ignore unseen tokens, use add-one smoothing and log scores. Return supporting tokens and abstain on no evidence or a near tie (absolute log margin below 0.5). Keep evaluation notes separate. Record held-out successes and misses. Piper requests a checker with the predicted skill and later requests a writer after an accepted quote.
-2. **Gauge, rate checker** receives the normalized service, shipment facts and applicable tariff. It calculates charge lines and delta and chooses dispute, clear or review. **Spare** is a second qualified checker from a different owner. Give it a real profile and the same pricing rules. Test that changing skill or trust changes the choice.
+2. **Gauge** covers expedited freight, **Atlas** handles standard service and **Spare** covers both. The selected checker receives copies of the profile and the invoice, inferred service, tariff and authorized quantity. These copies protect the independent verifier and replay snapshot from accidental changes. The coordinator also copies returned proposals. This does not sandbox arbitrary third-party code.
 3. **Folio, writer** independently selects a draft format from the verified disposition, renders the amounts and supporting references, and declines incomplete evidence. Drafts remain local. Never send anything.
 
 The agents share a typed protocol, not mutable memory. Each receives a limited view and returns a proposal or a request for discovery. Training applies to Piper only. Pricing and writing use explicit policies. No claims of three language models. The verifier checks the predicted service against a separate authoritative service field withheld from Piper. Compute allowed totals independently from raw tariff and authorized quantities. Validate every citation, amount, disposition and rendered draft against trusted facts. Prefer structured draft fields with a trusted renderer. A wrong classifier prediction must never silently set the tariff.
@@ -44,6 +44,7 @@ Piper calls discover with skill and required action. Filter disabled profiles, s
 ## Trust and consistency
 
 - Keep scores per principal and skill in [0,100]. A verified contribution earns +4 only upon whole-job completion. A proven false submission costs 15. Identity misuse and unauthorized endorsements cost 10 per authenticated offender per run and category. Charge the relevant attempted skill. Neutral outcomes include abstention, cancellation and unavailable partners.
+- Each verified invoice ID and contribution step earns credit once per ledger, even across new run IDs. Only the simulator assigns invoice IDs. Keep the prior credit history in a comparison fork. Misconduct is still scoped by run.
 - Accept no peer ratings. Only the runtime can issue a verified outcome for an assigned step. Bind each submission to run, step, assigned actor, permission and current state. Consume an accepted step once. Reject repeats without duplicate rewards or penalties. Preserve the actual clamped change.
 - Record sequence, run, step, authenticated actor, claim, decision, reason, evidence references and score before/after. Apply the event and score update synchronously in one coordinator turn. No await between final state check and commit. Record a terminal event exactly once.
 - One active job per session. Keep successful scores across jobs in that session. Independent judge scenarios start from their own documented snapshot. Reset only while idle. Cancel invalidates pending work, clears waits and blocks late results and pending rewards. Already recorded misconduct remains. The UI must show which session it is viewing.
@@ -55,6 +56,7 @@ Piper calls discover with skill and required action. Filter disabled profiles, s
 | Impersonation | Extra account Mask submits as Gauge during Gauge's assignment | Reject identity mismatch before accepting work. Mask 50 → 40, Gauge unchanged |
 | Fake reviews | Booster uses two extra accounts to endorse its checker profile | Both endorsements rejected, each sender 50 → 40. Booster stays 50. Never punish a target solely because someone endorsed it |
 | Bad work | Eligible extra checker accepts the assignment and claims zero excess on DP-104 | Independent calculation finds 5,000 cents. Reject before drafting. Checker 50 → 35, ineligible next time |
+| Reputation farming | Reprocess a credited invoice under a different run ID | Complete the audit, record three duplicate decisions and award no points or additional completions |
 
 Use an eligible malicious checker that wins the ordinary tie-break in the bad-work fixture. Stop challenged runs on rejection after processing the full attack batch. Show expected and observed separately. If an attack succeeds, preserve the evidence and report it. New identities can still reset poor histories. Owners are assumed provisioned. Collusion, stolen host access and incorrect source tariffs remain limitations.
 
@@ -64,6 +66,8 @@ Use an eligible malicious checker that wins the ordinary tie-break in the bad-wo
 
 Freeze inputs, profile set, score snapshot and policy version at start. A comparison forks those inputs, excludes the original checker and reruns discovery and verification. No user picks the replacement. Use a separate ledger and display changed partner, why, amount, disposition and score differences. Mark missing alternatives explicitly. Reject incompatible policy versions. Never credit a replay to the parent.
 
+**Recovery** starts a fresh attempt in the same isolated challenge session. The 35-point checker fails normal eligibility. **Comparison** excludes the original checker in a separate fork using the old scores. Both keep the first report intact. Repeating a completed follow-up request returns the retained child. A stopped child can be retried.
+
 ## Local interface
 
 Bind to loopback. Serve an explicit list of web files. Accept only same-origin browser commands with bounded JSON bodies and allowlisted fixture names. Return readable errors without stack traces. Keep CLI and browser results aligned.
@@ -71,7 +75,9 @@ Bind to loopback. Serve an explicit list of web files. Accept only same-origin b
 | Method and path | Contract |
 | --- | --- |
 | GET /api/profiles | Public profiles, skills, permissions, current scores |
-| POST /api/runs | Scenario key clean, impersonation, reviews or bad-work. Return 202 and run ID |
+| POST /api/runs | Scenario clean, impersonation, reviews, bad-work or farming. Optional invoiceId for clean only. Return 202 and run ID |
+| POST /api/trials | Run an isolated synthetic invoice with service, note (1–160 characters) and integer cents (1–99,999,999) |
+| POST /api/runs/:id/follow-up | Recover a rejected bad-work run or repeat a credited farming run in its existing session |
 | GET /api/runs/:id?after=N | Current state, result and events with sequence greater than N |
 | POST /api/runs/:id/stop | Idempotent stop, return current terminal state if finished |
 | POST /api/runs/:id/replay | Fork eligible finished run and exclude its selected checker |
