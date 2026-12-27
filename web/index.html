@@ -10,7 +10,10 @@
 <body>
   <header class="masthead">
     <div class="shell masthead-inner">
-      <span class="wordmark">Dockproof<span>.</span></span>
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M3 10 18 2l15 8-15 8zM3 10v16l15 8 15-8V10M18 18v16M10 6l16 8v7"/></svg>
+        <span class="wordmark">Dockproof</span>
+        <span class="tagline">Independent freight audit</span>
+      </div>
       <nav aria-label="Desk controls">
         <button id="directory" class="quiet" type="button">Agent directory</button>
         <button id="reset" class="quiet" type="button" disabled>Reset</button>
@@ -18,12 +21,20 @@
     </div>
   </header>
   <main class="shell">
+    <section class="challenges" aria-label="Isolated challenges">
+      <span class="eyebrow">Test the network</span>
+      <div class="challenge-actions">
+        <button class="quiet challenge" data-scenario="impersonation" aria-disabled="true">Impersonation</button>
+        <button class="quiet challenge" data-scenario="reviews" aria-disabled="true">Fake reviews</button>
+        <button class="quiet challenge" data-scenario="bad-work" aria-disabled="true">Bad work</button>
+        <button class="quiet challenge" data-scenario="farming" aria-disabled="true">Reputation farming</button>
+      </div>
+      <button class="quiet return" id="return" hidden>Back to invoice</button>
+    </section>
     <section class="run-header" aria-labelledby="invoice-id">
       <div>
         <label class="eyebrow" for="inbox">Shipment inbox</label>
         <select id="inbox" disabled></select>
-        <h1 id="invoice-id">Audit desk</h1>
-        <p id="shipment-service" class="subtle"></p>
       </div>
       <div class="run-controls">
         <div class="network">
@@ -43,16 +54,42 @@
     </section>
     <div class="work-area">
       <section class="sheet" aria-labelledby="invoice-heading">
-        <div class="panel-heading"><h2 id="invoice-heading">Invoice</h2><span class="eyebrow">USD</span></div>
+        <div class="panel-heading">
+          <div><h2 class="eyebrow" id="invoice-heading">Freight invoice · USD</h2>
+            <h1 id="invoice-id">Audit desk</h1>
+            <p id="shipment-service" class="subtle"></p>
+          </div>
+          <div class="barcode" aria-hidden="true"></div>
+        </div>
         <dl class="amounts">
           <div class="billed"><dt>Billed</dt><dd id="billed">—</dd></div>
           <div class="allowed"><dt>Allowed</dt><dd id="allowed">—</dd></div>
           <div class="disputed">
-            <dt>Disputed</dt>
+            <dt id="difference-label">Disputed</dt>
             <dd><span id="dispute-empty">—</span><button id="disputed" class="amount-link" type="button" hidden></button></dd>
           </div>
         </dl>
+        <p id="finding"></p>
         <div id="sources" class="sources" aria-label="Invoice sources"></div>
+      </section>
+      <div class="dispatch">
+      <section class="route" aria-labelledby="route-title">
+        <div class="panel-heading">
+          <h2 id="route-title">Agent network</h2>
+          <div id="replay-actions" hidden><button id="replay" class="quiet">Try another checker</button></div>
+        </div>
+        <div id="stations">
+          <button class="station" data-step="dispatch"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 7h12M5 15h8M5 23h12M21 5l6 5-6 5M27 10h-6M21 19l6 5-6 5M27 24h-6"/></svg><small>Dispatch</small><strong>Piper</strong><span>Ready</span></button>
+          <button class="station" data-step="pricing"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="14" cy="14" r="10"/><path d="m21 21 7 7M9 14l4 4 6-8"/></svg><small>Rate check</small><strong>Unassigned</strong><span>Awaiting note</span></button>
+          <button class="station" data-step="drafting"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M17 4H6v24h19V16M12 18l1-5L24 2l5 5-11 11zM11 23h9"/></svg><small>Draft</small><strong>Unassigned</strong><span>Awaiting quote</span></button>
+        </div>
+        <div id="partners" aria-label="Rate checker selection"></div>
+        <div class="resolution">
+          <p id="decision"></p>
+          <button class="primary" id="follow" hidden></button>
+          <button class="quiet" id="previous" hidden>View first attempt</button>
+        </div>
+        <p id="mobile-finding" hidden></p>
       </section>
       <section class="register" aria-labelledby="register-heading">
         <div class="panel-heading">
@@ -63,8 +100,6 @@
           <h3 id="challenge-result-title"></h3>
           <p id="challenge-reason"></p>
           <dl id="challenge-scores"></dl>
-          <button class="primary" id="follow" hidden></button>
-          <button class="quiet" id="previous" hidden>View first attempt</button>
         </section>
         <div id="register-empty" class="register-empty">
           <strong>Ready to read the service note</strong>
@@ -75,24 +110,9 @@
           <h3 id="draft-heading">Local draft</h3>
           <div id="draft-text"></div>
         </section>
-        <div id="replay-actions" class="replay-actions" hidden>
-          <button id="replay" class="quiet challenge" type="button">Try another checker</button>
-        </div>
       </section>
+      </div>
     </div>
-    <section class="challenges" aria-labelledby="challenges-heading">
-      <div>
-        <h2 id="challenges-heading">Challenge the network</h2>
-        <p class="subtle">Separate test runs with fresh scores</p>
-      </div>
-      <div class="challenge-actions">
-        <button type="button" class="quiet challenge" data-scenario="impersonation" aria-disabled="true">Impersonation</button>
-        <button type="button" class="quiet challenge" data-scenario="reviews" aria-disabled="true">Fake reviews</button>
-        <button type="button" class="quiet challenge" data-scenario="bad-work" aria-disabled="true">Bad work</button>
-        <button type="button" class="quiet challenge" data-scenario="farming" aria-disabled="true">Reputation farming</button>
-      </div>
-      <button type="button" class="quiet return" id="return" hidden>Back to invoice</button>
-    </section>
   </main>
   <dialog id="profiles" aria-labelledby="profiles-heading">
     <div class="panel-heading">

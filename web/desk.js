@@ -1,3 +1,5 @@
+import { renderNetwork } from './network.js'
+
 const element = (id) => document.getElementById(id)
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const money = (cents) => currency.format(cents / 100)
@@ -122,12 +124,19 @@ function profileName(id) {
 }
 
 function renderDirectory() {
+  const selected = element('profile-list').querySelector('.selected')?.id
   const entries = currentProfiles().map((profile) => {
     const entry = node('article', undefined, 'profile')
-    const scores = Object.entries(profile.scores).map(([skill, trust]) => `${skill} ${trust.score}`)
+    entry.id = 'profile-' + profile.id
+    if (selected === entry.id) entry.classList.add('selected')
+    const scores = Object.entries(profile.scores).map(([skill, trust]) => `${skill} ${trust.score} (${trust.verifiedCompletions} verified)`)
     entry.append(node('h3', profile.displayName), node('p', `${profile.owner} · ${profile.status}`),
       node('p', profile.allowedActions.length ? profile.allowedActions.map(describe).join(', ') : 'No permissions'),
       node('p', scores.length ? scores.join(' · ') : 'No skill scores'))
+    const actions = (run?.events ?? []).filter(event =>
+      event.actorId === profile.id || event.outcome?.actorId === profile.id || event.decision?.authenticatedActorId === profile.id)
+    const recent = actions.map(event => eventContent(event)?.[0]).filter(Boolean).slice(-2)
+    if (recent.length) entry.append(node('p', recent.join(' · '), 'activity'))
     return entry
   })
   element('profile-list').replaceChildren(...entries)
@@ -243,6 +252,7 @@ function appendEvent(event) {
   const [title, lines] = content
   const entry = node('li')
   const details = node('details', undefined, 'event')
+  if (event.kind === 'verification' && event.stepId === 'pricing' && event.decision !== 'verified') details.open = true
   if ((event.kind === 'terminal' && event.state !== 'completed')
     || (event.kind === 'discovery' && event.decision.kind === 'no-match')) details.open = true
   details.id = `event-${event.sequence}`
@@ -261,7 +271,16 @@ function renderAmounts() {
   element('allowed').textContent = quote ? money(quote.allowedCents) : '—'
   element('disputed').hidden = !quote
   element('dispute-empty').hidden = Boolean(quote)
-  if (quote) element('disputed').textContent = money(quote.disposition === 'dispute' ? quote.deltaCents : 0)
+  const short = quote?.disposition === 'review'
+  element('difference-label').textContent = short ? 'Underbilled' : 'Disputed'
+  if (quote) element('disputed').textContent = money(Math.abs(quote.deltaCents))
+  const finding = element('finding')
+  finding.textContent = run?.result ? describe(run.result.reason) : quote ? 'Quote checked · draft pending' : ''
+  finding.hidden = !finding.textContent
+  finding.dataset.state = run?.state ?? ''
+  const mobile = element('mobile-finding')
+  mobile.hidden = !quote || !run?.result
+  if (!mobile.hidden) mobile.textContent = `${finding.textContent} · ${money(Math.abs(quote.deltaCents))}`
 }
 
 function active() {
@@ -360,6 +379,8 @@ function renderComparison() {
 }
 
 function renderChallengeResult() {
+  element('follow').hidden = true
+  element('previous').hidden = true
   const panel = element('challenge-result')
   if (!challengeView() || active() || !run.result) {
     panel.hidden = true
@@ -402,11 +423,14 @@ function renderChallengeResult() {
 }
 
 function controls() {
+  renderNetwork(run, currentProfiles(), describe)
+  for (const button of challengeButtons) button.setAttribute('aria-pressed', String(run?.scenario === button.dataset.scenario))
   const nextStatus = !online ? (desk ? 'Reconnecting' : 'Connecting') : run ? states[run.state] : 'Idle'
   if (element('run-status').textContent !== nextStatus) element('run-status').textContent = nextStatus
-  element('network-name').textContent = run?.comparison ? 'Comparison · Test network'
-    : challengeView() ? `${challengeNames[run.scenario]} · Test network` : 'Test network'
+  element('network-name').textContent = run?.comparison ? 'Isolated comparison'
+    : challengeView() ? `${challengeNames[run.scenario]} · Isolated` : 'Local simulation'
   runButton.textContent = active() ? 'Stop' : challengeView() ? 'Retry challenge' : 'Run audit'
+  runButton.hidden = Boolean(run?.comparison && !active())
   runButton.disabled = !desk
   const unavailable = pending || !online
   runButton.setAttribute('aria-disabled', String(unavailable))
@@ -429,6 +453,8 @@ function clearRun() {
   element('events').replaceChildren()
   element('draft').hidden = true
   element('challenge-result').hidden = true
+  element('follow').hidden = true
+  element('previous').hidden = true
   element('comparison').hidden = true
   element('comparison-content').replaceChildren()
   element('register-empty').hidden = false
@@ -461,7 +487,7 @@ function applyRun(next) {
   }
   renderChallengeResult()
   renderComparison()
-  if (element('profiles').open) renderDirectory()
+  if (element('profiles').open && next.result) renderDirectory()
   controls()
 }
 
@@ -542,6 +568,9 @@ async function command(action) {
 }
 
 async function startRun(scenario) {
+  if (scenario !== 'clean' && !challengeView() && !run?.comparison) {
+    sessionStorage.setItem('dockproof-source', run?.id ?? 'pick:' + selectedId)
+  }
   sessionStorage.setItem('dockproof-view', scenario === 'clean' ? 'invoice' : 'latest')
   const { id } = await request('/api/runs', scenario === 'clean' ? { scenario, invoiceId: selectedId } : { scenario })
   applyRun(await request(`/api/runs/${id}`))
@@ -567,6 +596,7 @@ runButton.addEventListener('click', () => {
 element('reset').addEventListener('click', () => {
   void command(async () => {
     desk = await request('/api/reset', {})
+    sessionStorage.removeItem('dockproof-source')
     sessionStorage.setItem('dockproof-view', 'invoice')
     clearRun()
     showInvoice('DP-104')
@@ -584,7 +614,7 @@ for (const button of challengeButtons) {
 element('return').addEventListener('click', () => {
   if (!online || active()) return
   void command(async () => {
-    sessionStorage.setItem('dockproof-view', 'invoice')
+    sessionStorage.setItem('dockproof-view', sessionStorage.getItem('dockproof-source') ?? 'invoice')
     await loadDesk()
     runButton.focus({ preventScroll: true })
   })
@@ -621,7 +651,18 @@ element('back-original').addEventListener('click', () => {
     element('replay').focus()
   })
 })
+document.querySelector('.route').addEventListener('click', event => {
+  const actor = event.target.closest('[data-actor]')?.dataset.actor
+  if (!actor) return
+  element('profile-list').replaceChildren()
+  renderDirectory()
+  element('profiles').showModal()
+  const entry = element('profile-' + actor)
+  entry?.classList.add('selected')
+  entry?.scrollIntoView({ block: 'nearest' })
+})
 element('directory').addEventListener('click', () => {
+  element('profile-list').replaceChildren()
   renderDirectory()
   element('profiles').showModal()
 })

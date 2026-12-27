@@ -10,6 +10,7 @@ const maxBodyBytes = 4096
 const webFiles = new Map<string, readonly [string, string]>([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/desk.css', ['desk.css', 'text/css; charset=utf-8']],
+  ['/network.js', ['network.js', 'text/javascript; charset=utf-8']],
   ['/desk.js', ['desk.js', 'text/javascript; charset=utf-8']],
 ] as const)
 const deskClock: RunClock = { pause: (_step, signal) => wait(450, undefined, { signal }) }
