@@ -21,7 +21,7 @@ This type-checks the project and runs the Node test suite. No credentials needed
 
 ## Navigate the project
 
-- [System design](architecute.md) covers the agent protocol, ranking, attack handling and replay.
+- [System design](ARCHITECTURE.md) covers the agent protocol, ranking, attack handling and replay.
 - [Product and judging plan](docs/brief.md) maps the brief to observable behavior.
 - [Desk design](docs/experience.md) defines interaction, layout and accessibility.
 - [Code tour](docs/code-tour.md) maps likely live changes to files and tests.
