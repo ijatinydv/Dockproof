@@ -5,6 +5,7 @@
   "type": "module",
   "engines": { "node": ">=24.12 <25" },
   "scripts": {
+    "smoke": "node tests/smoke.mjs",
     "start": "node src/http/server.ts",
     "scenario": "node src/cli.ts",
     "test": "node --test \"tests/**/*.test.ts\"",
