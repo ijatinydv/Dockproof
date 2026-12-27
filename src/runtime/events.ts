@@ -1,4 +1,5 @@
 import type { Classification } from '../agents/classifier.ts'
+import type { VerifiedQuote } from '../audit/quote.ts'
 import type { DiscoveryDecision, DiscoveryRequest } from '../network/discovery.ts'
 import type { Assignment, GateDecision, ProposalClaim } from '../network/identity.ts'
 import type { AuthenticatedOutcome } from '../network/reputation.ts'
@@ -30,6 +31,7 @@ export type RunEventData = SubmissionEvent
     readonly decision: 'verified' | 'review' | 'rejected'
     readonly reason: string
     readonly evidenceReferences: readonly string[]
+    readonly quote?: VerifiedQuote
     readonly priceComparison?: { readonly claimedDeltaCents: number; readonly expectedDeltaCents: number }
   }
   | {

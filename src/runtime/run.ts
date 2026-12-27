@@ -219,7 +219,7 @@ async function* audit(
   const evidenceReferences = Object.values(quote.references)
   run.events.append({
     kind: 'verification', stepId: 'pricing', actorId: checker.id, decision: 'verified',
-    reason: 'quote-matches-sources', evidenceReferences,
+    reason: 'quote-matches-sources', evidenceReferences, quote,
   })
   recordContribution(run, dispatch.assignment, [quote.references.serviceRecord])
   recordContribution(run, priced.assignment, evidenceReferences)
