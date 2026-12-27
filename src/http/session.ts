@@ -1,4 +1,4 @@
-import { dp104, invoices } from '../../fixtures/invoices.ts'
+import { dp104, invoices, shipmentInvoice } from '../../fixtures/invoices.ts'
 import type { InvoiceCase } from '../audit/invoice.ts'
 import type { Profile, Skill } from '../network/profiles.ts'
 import type { SkillReputation } from '../network/reputation.ts'
@@ -15,6 +15,7 @@ interface ProfileView extends Profile {
 
 interface RunView extends RunSnapshot {
   readonly scenario: string
+  readonly trial?: InvoiceCase
   readonly previousId?: string
   readonly profiles: readonly ProfileView[]
   readonly scoreChanges: readonly ScoreChange[]
@@ -30,6 +31,7 @@ interface ScoreChange {
 
 interface StoredRun {
   readonly key: string
+  readonly trial?: InvoiceCase
   readonly previousId?: string
   finishedScores?: readonly ScoreChange[]
   readonly handle: RunHandle
@@ -61,6 +63,7 @@ export class DeskError extends Error {
 interface DeskSession {
   readonly inspect: () => DeskView
   readonly start: (key: string, invoiceId?: string) => { readonly id: string }
+  readonly trial: (input: Record<string, unknown>) => { readonly id: string }
   readonly followUp: (id: string) => { readonly id: string }
   readonly replay: (id: string) => { readonly id: string }
   readonly poll: (id: string, after: number) => RunView
@@ -86,6 +89,7 @@ function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
     ...snapshot,
     scenario: run.key,
     previousId: run.previousId,
+    trial: run.trial,
     events: snapshot.events.filter(({ sequence }) => sequence > after),
     profiles: run.finishedProfiles ?? viewProfiles(run.session, run.subjects),
     scoreChanges: run.finishedScores ?? run.startingScores.map(({ actorId, skill, before }) => ({
@@ -156,6 +160,18 @@ export function createDeskSession(clock: RunClock): DeskSession {
       const handle = session.start(scenario?.input ?? invoice)
       return register({ key, handle, session, subjects, startingScores })
     },
+    trial(command) {
+      if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
+      const { service, note, cents } = command
+      if (Object.keys(command).length !== 3 || (service !== 'standard' && service !== 'expedited')
+        || typeof note !== 'string' || !note.trim() || note.length > 160
+        || typeof cents !== 'number' || !Number.isSafeInteger(cents) || cents < 1 || cents > 99_999_999) {
+        throw new DeskError(400, 'Supply a service, a short fictional note and a positive amount under $1 million.')
+      }
+      const trial = shipmentInvoice(`TEST-${lastRunNumber + 1}`, cents, service, note.trim())
+      const session = createAuditSession(runtimeOptions)
+      return register({ key: 'trial', trial, handle: session.start(trial), session, subjects: [], startingScores: [] })
+    },
     followUp(id) {
       if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
       const parent = getRun(id)
@@ -182,7 +198,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
           ? 'This audit used an incompatible policy version.' : 'This audit has no available checker snapshot.')
       }
       return register({
-        key: parent.key, handle: fork.handle, session: fork.session, subjects: parent.subjects,
+        key: parent.key, trial: parent.trial, handle: fork.handle, session: fork.session, subjects: parent.subjects,
         startingScores: [], original: summarizeComparison(parent.handle.inspect()),
       })
     },

@@ -275,6 +275,12 @@ dialog {
   background: var(--paper);
 }
 dialog::backdrop { background: rgb(24 38 34 / .45); }
+#trial-form { display: grid; gap: 16px; padding: 20px; }
+#trial-form label { display: grid; gap: 5px; font-weight: 600; }
+#trial-form :is(input, select, textarea) {
+  width: 100%; min-height: 44px; padding: 8px; color: var(--ink); background: white;
+  font: 400 1rem var(--working); border: 1px solid var(--muted);
+}
 #profile-list { padding-inline: 20px; }
 .profile { padding: 13px 0; overflow-wrap: anywhere; }
 .profile + .profile { border-top: 1px solid var(--line); }
@@ -314,7 +320,8 @@ dialog::backdrop { background: rgb(24 38 34 / .45); }
   .brand svg { width: 24px; }
   .brand { gap: 5px; }
   .masthead nav button { padding-inline: 5px; }
-  .masthead-inner { flex-wrap: wrap; gap: 0; }
+  .masthead-inner { flex-wrap: wrap; gap: 0; padding-top: 8px; }
+  .masthead nav { justify-content: space-between; flex: 1 1 300px; }
   .network-name { overflow-wrap: anywhere; }
   .challenges { gap: 0; }
   .challenge-actions { display: grid; width: 100%; grid-template-columns: 1fr 1fr; }

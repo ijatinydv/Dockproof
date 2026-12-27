@@ -5,7 +5,7 @@ const tariff: Tariff = {
   expedited: { reference: 'RATE-EXP-01', baseCents: 40_000, liftgateCents: 3_000 },
 }
 
-function shipmentInvoice(id: string, billedCents: number, service: ServiceRecord['service'] = 'expedited',
+export function shipmentInvoice(id: string, billedCents: number, service: ServiceRecord['service'] = 'expedited',
   note = 'Urgent priority delivery. Liftgate requested at the dock.'): InvoiceCase {
   const suffix = id.slice(3)
   return {

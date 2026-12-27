@@ -96,6 +96,7 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
 
       if (request.method === 'POST') {
         if (request.headers.origin !== origin) throw new DeskError(403, 'Use a same-origin desk command.')
+        if (pathname === '/api/trials') return sendJson(response, 202, desk.trial(await readCommand(request)))
         if (pathname === '/api/runs') {
           const command = await readCommand(request)
           if (Object.keys(command).some(key => key !== 'scenario' && key !== 'invoiceId')

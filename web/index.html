@@ -15,6 +15,7 @@
         <span class="tagline">Independent freight audit</span>
       </div>
       <nav aria-label="Desk controls">
+        <button id="new-trial" class="quiet" disabled>+ Test invoice</button>
         <button id="directory" class="quiet" type="button">Agent directory</button>
         <button id="reset" class="quiet" type="button" disabled>Reset</button>
       </nav>
@@ -114,6 +115,26 @@
       </div>
     </div>
   </main>
+  <dialog id="trial" aria-labelledby="trial-title">
+    <div class="panel-heading">
+      <h2 id="trial-title">Test a new invoice</h2>
+      <form method="dialog"><button class="quiet">Close</button></form>
+    </div>
+    <form id="trial-form">
+      <p>Use fictional details only. This audit runs locally with separate scores and one approved liftgate use.</p>
+      <label>Service note for Piper
+        <textarea name="note" maxlength="160" rows="2" required>Economy delivery with a scheduled pickup.</textarea>
+      </label>
+      <label>Recorded service for verification
+        <select name="service"><option value="standard">Standard</option><option value="expedited">Expedited</option></select>
+      </label>
+      <label>Amount billed in USD
+        <input name="amount" type="number" min="0.01" max="999999.99" step="0.01" required value="395.00">
+      </label>
+      <p class="subtle">Try changing only the note to “Urgent overnight delivery.” Piper never sees the recorded service.</p>
+      <button class="primary">Run isolated audit</button>
+    </form>
+  </dialog>
   <dialog id="profiles" aria-labelledby="profiles-heading">
     <div class="panel-heading">
       <h2 id="profiles-heading">Agent directory</h2>

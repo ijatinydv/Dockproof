@@ -181,3 +181,26 @@ test('the farming exercise accepts the audit but denies every duplicate credit',
   const clean = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
   await fields(await post('/api/runs/' + clean.id + '/follow-up'), 409)
 })
+
+test('unseen test invoices use isolated scores, preserve replay evidence and abstain on conflicting notes', async context => {
+  const { get, post } = await openDesk(context)
+  const trial = { service: 'standard', note: 'Routine economy delivery via terminal 8.', cents: 39_501 }
+  for (const invalid of [{ service: 'air' }, { note: ' ' }, { note: 'a'.repeat(161) }, { cents: -1 },
+    { cents: 1.5 }, { cents: 100_000_000 }, { tariff: {} }]) {
+    await fields(await post('/api/trials', JSON.stringify({ ...trial, ...invalid })), 400)
+  }
+  const { id } = await fields(await post('/api/trials', JSON.stringify(trial)), 202)
+  const report = await (await get('/api/runs/' + id)).json()
+  assert.equal(report.result.quote.deltaCents, 4501)
+  assert.equal(report.trial.note, trial.note)
+  const replay = await fields(await post('/api/runs/' + id + '/replay'), 202)
+  const comparison = await (await get('/api/runs/' + replay.id)).json()
+  assert.deepEqual(comparison.trial, report.trial)
+  assert.equal(comparison.result.quote.deltaCents, 4501)
+  const conflict = await fields(await post('/api/trials', JSON.stringify({ ...trial, note: 'Urgent overnight' })), 202)
+  const flagged = await (await get('/api/runs/' + conflict.id)).json()
+  assert.deepEqual(flagged.result, { state: 'review', reason: 'wrong-service' })
+  assert.equal(flagged.events.some((event: { kind: string }) => event.kind === 'reputation'), false)
+  const live = await (await get('/api/profiles')).json()
+  assert.equal(live.profiles.find((profile: { id: string }) => profile.id === 'atlas').scores.standard.score, 50)
+})

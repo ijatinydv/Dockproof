@@ -23,6 +23,7 @@ const reasons = {
   'quote-matches-sources': 'Quote matches the invoice and rate sheet',
   'draft-matches-quote': 'Draft matches the verified quote',
   'operator-stop': 'Verified work stays in the register. Unfinished work and pending credit were discarded.',
+  'wrong-service': 'The inferred service conflicts with the service record. Review the note.',
   'missing-service-record': 'The authoritative service record is missing',
   'no-evidence': 'The note has no recognized service terms', 'near-tie': 'The service note is ambiguous',
   underbilled: 'The invoice underbills the authorized charge', dispute: 'Dispute verified', clear: 'Charge verified',
@@ -79,8 +80,14 @@ function addSource(label, references, lines) {
   for (const reference of references) sources.set(reference, details)
 }
 
-function showInvoice(id) {
-  const item = desk.invoices.find(entry => entry.evidence.invoice.id === id) ?? desk.invoice
+function showInvoice(id, trial) {
+  element('inbox').querySelector('[data-trial]')?.remove()
+  if (trial) {
+    const option = new Option(id + ' · Test invoice', id)
+    option.dataset.trial = ''
+    element('inbox').append(option)
+  }
+  const item = trial ?? desk.invoices.find(entry => entry.evidence.invoice.id === id) ?? desk.invoice
   selectedId = item.evidence.invoice.id
   element('inbox').value = selectedId
   renderInvoice(item)
@@ -288,7 +295,7 @@ function active() {
 }
 
 function challengeView() {
-  return run !== undefined && run.scenario !== 'clean' && run.comparison === undefined
+  return run !== undefined && run.scenario !== 'clean' && !run.trial && run.comparison === undefined
 }
 
 function eligibility(side) {
@@ -429,12 +436,14 @@ function controls() {
   if (element('run-status').textContent !== nextStatus) element('run-status').textContent = nextStatus
   element('network-name').textContent = run?.comparison ? 'Isolated comparison'
     : challengeView() ? `${challengeNames[run.scenario]} · Isolated` : 'Local simulation'
-  runButton.textContent = active() ? 'Stop' : challengeView() ? 'Retry challenge' : 'Run audit'
+  if (run?.trial && !run.comparison) element('network-name').textContent = 'Isolated test'
+  runButton.textContent = active() ? 'Stop' : run?.trial ? 'Edit test' : challengeView() ? 'Retry challenge' : 'Run audit'
   runButton.hidden = Boolean(run?.comparison && !active())
   runButton.disabled = !desk
   const unavailable = pending || !online
   runButton.setAttribute('aria-disabled', String(unavailable))
   element('inbox').disabled = unavailable || active() || !desk
+  element('new-trial').disabled = unavailable || active() || !desk
   element('reset').disabled = unavailable || active()
   const returnButton = element('return')
   returnButton.hidden = !challengeView()
@@ -466,7 +475,8 @@ function clearRun() {
 function applyRun(next) {
   if (run?.id !== next.id) {
     clearRun()
-    showInvoice(next.invoiceId)
+    showInvoice(next.invoiceId, next.trial)
+    if (document.querySelector('.route').getBoundingClientRect().top < 0) window.scrollTo(0, 0)
   }
   if (run && next.id === run.id && cursor > 0) {
     next.events = [...run.events, ...next.events.filter(event => event.sequence > cursor)]
@@ -544,6 +554,7 @@ async function loadDesk() {
     clearRun()
     showInvoice(view?.startsWith('pick:') ? view.slice(5) : 'DP-104')
   }
+  if (run?.trial && !element('inbox').querySelector('[data-trial]')) showInvoice(run.invoiceId, run.trial)
   element('inbox').value = selectedId
   online = true
 }
@@ -583,11 +594,37 @@ element('inbox').addEventListener('change', event => {
   controls()
 })
 
+const trialForm = element('trial-form')
+element('new-trial').addEventListener('click', () => {
+  trialForm.reset()
+  element('trial').showModal()
+})
+trialForm.addEventListener('submit', event => {
+  event.preventDefault()
+  if (!online || active() || pending) return
+  const fields = new FormData(trialForm)
+  const trial = { note: fields.get('note'), service: fields.get('service'), cents: Math.round(Number(fields.get('amount')) * 100) }
+  element('trial').close()
+  void command(async () => {
+    const { id } = await request('/api/trials', trial)
+    sessionStorage.setItem('dockproof-view', id)
+    applyRun(await request('/api/runs/' + id))
+  })
+})
+
 runButton.addEventListener('click', () => {
   if (!online) return
   void command(async () => {
     if (active()) {
       applyRun(await request(`/api/runs/${run.id}/stop`, {}))
+      return
+    }
+    if (run?.trial) {
+      const { note, evidence } = run.trial
+      trialForm.elements.namedItem('note').value = note
+      trialForm.elements.namedItem('service').value = evidence.serviceRecord.service
+      trialForm.elements.namedItem('amount').value = (evidence.invoice.freightLine.billedCents / 100).toFixed(2)
+      element('trial').showModal()
       return
     }
     await startRun(challengeView() ? run.scenario : 'clean')
