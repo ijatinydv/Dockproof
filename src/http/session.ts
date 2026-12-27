@@ -1,0 +1,136 @@
+import { dp104 } from '../../fixtures/invoices.ts'
+import type { Profile, Skill } from '../network/profiles.ts'
+import type { SkillReputation } from '../network/reputation.ts'
+import { createAuditSession } from '../runtime/run.ts'
+import type { AuditSession, RunClock, RunHandle, RunSnapshot } from '../runtime/run.ts'
+import { createScenario, scenarioKeys } from '../scenarios/catalog.ts'
+import type { Scenario } from '../scenarios/catalog.ts'
+
+interface ProfileView extends Profile {
+  readonly scores: Readonly<Partial<Record<Skill, SkillReputation>>>
+}
+
+interface RunView extends RunSnapshot {
+  readonly scenario: string
+  readonly profiles: readonly ProfileView[]
+}
+
+interface StoredRun {
+  readonly key: string
+  readonly handle: RunHandle
+  readonly session: AuditSession
+  readonly subjects: Scenario['scoreSubjects']
+}
+
+interface DeskView {
+  readonly invoice: typeof dp104
+  readonly profiles: readonly ProfileView[]
+  readonly activeRunId: string | null
+  readonly latestRunId: string | null
+  readonly latestCleanRunId: string | null
+}
+
+export class DeskError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+interface DeskSession {
+  readonly inspect: () => DeskView
+  readonly start: (key: string) => { readonly id: string }
+  readonly poll: (id: string, after: number) => RunView
+  readonly stop: (id: string) => RunView
+  readonly reset: () => DeskView
+}
+
+const historyLimit = 30
+
+function viewProfiles(session: AuditSession, subjects: Scenario['scoreSubjects'] = []): ProfileView[] {
+  return session.listProfiles().map((profile) => {
+    const skills = new Set(profile.skills)
+    for (const subject of subjects) {
+      if (subject.actorId === profile.id) skills.add(subject.skill)
+    }
+    const scores = Object.fromEntries([...skills].map((skill) => [skill, session.getReputation(profile.id, skill)]))
+    return { ...profile, scores }
+  })
+}
+
+function viewRun(run: StoredRun, snapshot: RunSnapshot, after = 0): RunView {
+  return {
+    ...snapshot,
+    scenario: run.key,
+    events: snapshot.events.filter(({ sequence }) => sequence > after),
+    profiles: viewProfiles(run.session, run.subjects),
+  }
+}
+
+export function createDeskSession(clock: RunClock): DeskSession {
+  let lastRunNumber = 0
+  const runtimeOptions = { clock, createRunId: () => `run-${++lastRunNumber}` }
+  let clean = createAuditSession(runtimeOptions)
+  let activeRunId: string | null = null
+  const runs = new Map<string, StoredRun>()
+
+  function inspect(): DeskView {
+    return {
+      invoice: dp104,
+      profiles: viewProfiles(clean),
+      activeRunId,
+      latestRunId: [...runs.keys()].at(-1) ?? null,
+      latestCleanRunId: [...runs].findLast(([, { key }]) => key === 'clean')?.[0] ?? null,
+    }
+  }
+
+  function getRun(id: string): StoredRun {
+    const run = runs.get(id)
+    if (run !== undefined) return run
+    const number = Number(id.slice('run-'.length))
+    if (/^run-[1-9]\d*$/.test(id) && number <= lastRunNumber) {
+      throw new DeskError(404, 'Run history expired. Start a fresh audit.')
+    }
+    throw new DeskError(404, 'Unknown audit run.')
+  }
+
+  function start(key: string): { readonly id: string } {
+    if (!scenarioKeys.includes(key)) throw new DeskError(400, 'Unknown scenario.')
+    if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
+    const scenario = key === 'clean' ? undefined : createScenario(key, runtimeOptions)
+    const session = scenario?.session ?? clean
+    const handle = session.start(scenario?.input ?? dp104)
+    const { id } = handle.inspect()
+    activeRunId = id
+    runs.set(id, { key, handle, session, subjects: scenario?.scoreSubjects ?? [] })
+    void handle.completion.then(() => {
+      if (activeRunId === id) activeRunId = null
+      if (runs.size > historyLimit) {
+        const oldest = runs.keys().next()
+        if (!oldest.done) runs.delete(oldest.value)
+      }
+    })
+    return { id }
+  }
+
+  return {
+    inspect,
+    start,
+    poll(id, after) {
+      const run = getRun(id)
+      return viewRun(run, run.handle.inspect(), after)
+    },
+    stop(id) {
+      const run = getRun(id)
+      return viewRun(run, run.handle.stop())
+    },
+    reset() {
+      if (activeRunId !== null) throw new DeskError(409, 'Stop the active audit before resetting.')
+      clean = createAuditSession(runtimeOptions)
+      runs.clear()
+      return inspect()
+    },
+  }
+}

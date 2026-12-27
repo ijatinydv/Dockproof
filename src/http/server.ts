@@ -1,0 +1,131 @@
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { setTimeout as wait } from 'node:timers/promises'
+import type { RunClock } from '../runtime/run.ts'
+import { createDeskSession, DeskError } from './session.ts'
+
+const loopback = '127.0.0.1'
+const maxBodyBytes = 4096
+const webFiles = new Map<string, readonly [string, string]>([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/desk.css', ['desk.css', 'text/css; charset=utf-8']],
+  ['/desk.js', ['desk.js', 'text/javascript; charset=utf-8']],
+] as const)
+const deskClock: RunClock = { pause: (_step, signal) => wait(450, undefined, { signal }) }
+
+function sendJson(response: ServerResponse, status: number, value: unknown): void {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value))
+}
+
+async function readCommand(request: IncomingMessage): Promise<Record<string, unknown>> {
+  if (Number(request.headers['content-length']) > maxBodyBytes) {
+    request.resume()
+    throw new DeskError(400, 'Command body is too large.')
+  }
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const data of request.iterator({ destroyOnReturn: false })) {
+    const chunk: Buffer = data
+    size += chunk.length
+    if (size > maxBodyBytes) {
+      request.resume()
+      throw new DeskError(400, 'Command body is too large.')
+    }
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    throw new DeskError(400, 'Use an application/json command body.')
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new DeskError(400, 'Invalid JSON command.')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new DeskError(400, 'Expected a JSON command object.')
+  }
+  return parsed as Record<string, unknown>
+}
+
+function readCursor(url: URL): number {
+  const values = url.searchParams.getAll('after')
+  if (url.searchParams.size === 0) return 0
+  const cursor = values[0]
+  if (url.searchParams.size !== 1 || cursor === undefined || !/^\d+$/.test(cursor)
+    || !Number.isSafeInteger(Number(cursor))) throw new DeskError(400, 'Invalid event cursor.')
+  return Number(cursor)
+}
+
+export function createDeskServer(clock: RunClock = deskClock): Server {
+  const desk = createDeskSession(clock)
+  return createServer(async (request, response) => {
+    response.setHeader('Cache-Control', 'no-store')
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    response.setHeader('Content-Security-Policy',
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+    try {
+      const host = `${loopback}:${request.socket.localPort}`
+      const origin = `http://${host}`
+      if (request.headers.host !== host) throw new DeskError(403, 'Use the loopback desk address.')
+      const target = request.url ?? ''
+      if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) {
+        throw new DeskError(400, 'Invalid request path.')
+      }
+      const url = new URL(target, origin)
+      const { pathname } = url
+      const runId = /^\/api\/runs\/([^/]+)$/.exec(pathname)?.[1]
+      const stopId = /^\/api\/runs\/([^/]+)\/stop$/.exec(pathname)?.[1]
+
+      if (request.method === 'GET') {
+        if (pathname === '/api/profiles') return sendJson(response, 200, desk.inspect())
+        if (runId !== undefined) return sendJson(response, 200, desk.poll(runId, readCursor(url)))
+        const file = webFiles.get(pathname)
+        if (file !== undefined) {
+          const [name, contentType] = file
+          const bytes = await readFile(new URL(`../../web/${name}`, import.meta.url))
+          response.writeHead(200, { 'Content-Type': contentType }).end(bytes)
+          return
+        }
+      }
+
+      if (request.method === 'POST') {
+        if (request.headers.origin !== origin) throw new DeskError(403, 'Use a same-origin desk command.')
+        if (pathname === '/api/runs') {
+          const command = await readCommand(request)
+          if (Object.keys(command).length !== 1 || typeof command.scenario !== 'string') {
+            throw new DeskError(400, 'Supply one scenario key.')
+          }
+          return sendJson(response, 202, desk.start(command.scenario))
+        }
+        if (pathname === '/api/reset' || stopId !== undefined) {
+          if (Object.keys(await readCommand(request)).length !== 0) {
+            throw new DeskError(400, 'This command takes no fields.')
+          }
+          return sendJson(response, 200, stopId === undefined ? desk.reset() : desk.stop(stopId))
+        }
+      }
+      throw new DeskError(404, 'Route not found.')
+    } catch (error: unknown) {
+      if (error instanceof DeskError) return sendJson(response, error.status, { error: error.message })
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return sendJson(response, 404, { error: 'Page not found.' })
+      sendJson(response, 500, { error: 'The local desk could not complete the request.' })
+    }
+  })
+}
+
+if (import.meta.main) {
+  const port = process.env.DOCKPROOF_PORT === undefined ? 3030 : Number(process.env.DOCKPROOF_PORT)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid DOCKPROOF_PORT.')
+  const server = createDeskServer()
+  server.on('error', (error: Error) => {
+    console.error(error.message)
+    process.exitCode = 1
+  })
+  server.listen(port, loopback, () => {
+    const address = server.address()
+    if (address !== null && typeof address !== 'string') console.log(`Dockproof desk at http://${loopback}:${address.port}/`)
+  })
+}

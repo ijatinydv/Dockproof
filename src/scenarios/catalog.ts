@@ -111,8 +111,11 @@ const scenarios = {
 
 export const scenarioKeys = Object.keys(scenarios)
 
-export function createScenario(key: string): Scenario | undefined {
+export function createScenario(
+  key: string,
+  runtimeOptions: Pick<AuditSessionOptions, 'clock' | 'createRunId'> = {},
+): Scenario | undefined {
   if (!Object.hasOwn(scenarios, key)) return
   const { options, ...expectations }: ScenarioDefinition = scenarios[key as keyof typeof scenarios]
-  return { session: createAuditSession(options), input: dp104, ...expectations }
+  return { session: createAuditSession({ ...options, ...runtimeOptions }), input: dp104, ...expectations }
 }

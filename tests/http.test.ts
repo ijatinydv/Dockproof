@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { setTimeout as wait } from 'node:timers/promises'
+import test from 'node:test'
+import type { TestContext } from 'node:test'
+import { createDeskServer } from '../src/http/server.ts'
+import type { RunClock } from '../src/runtime/run.ts'
+
+const immediateClock: RunClock = { pause: async () => {} }
+const pausedClock: RunClock = { pause: (_step, signal) => wait(60_000, undefined, { signal }) }
+
+interface ResponseFields {
+  readonly id: string
+  readonly state: string
+  readonly activeRunId: string | null
+  readonly error: string
+  readonly events: readonly { readonly sequence: number; readonly kind: string }[]
+  readonly profiles: readonly { readonly id: string; readonly scores: { readonly expedited?: { readonly score: number } } }[]
+}
+
+async function openDesk(context: TestContext, clock = immediateClock): Promise<{
+  readonly get: (path: string) => Promise<Response>
+  readonly post: (path: string, body?: string, origin?: string) => Promise<Response>
+}> {
+  const server = createDeskServer(clock)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  context.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== null && typeof address !== 'string')
+  const origin = `http://127.0.0.1:${address.port}`
+  return {
+    get: (path) => fetch(origin + path),
+    post: (path, body, suppliedOrigin = origin) => fetch(origin + path, {
+      method: 'POST', body, headers: { Origin: suppliedOrigin, 'Content-Type': 'application/json' },
+    }),
+  }
+}
+
+async function fields(response: Response, status = 200): Promise<ResponseFields> {
+  assert.equal(response.status, status)
+  return await response.json() as ResponseFields
+}
+
+test('the desk serves an allowlisted page and rejects invalid origin, bodies and cursors', async (context) => {
+  const { get, post } = await openDesk(context)
+  const page = await get('/')
+  assert.equal(page.status, 200)
+  assert.match(await page.text(), /Dockproof/)
+  await fields(await get('/package.json'), 404)
+  for (const input of ['{', '[]', '{"scenario":"unknown"}', '{"scenario":"clean","extra":true}', ' '.repeat(4097)]) {
+    assert.ok((await fields(await post('/api/runs', input), 400)).error)
+  }
+  await fields(await post('/api/runs', '{"scenario":"clean"}', 'http://elsewhere.invalid'), 403)
+  await fields(await get('/api/runs/run-100?after=-1'), 400)
+  await fields(await get('/api/runs/run-100?after=1&after=2'), 400)
+  assert.match((await fields(await get('/api/runs/run-100'), 404)).error, /unknown/i)
+})
+
+test('polling delivers only newer events and profiles reflect completed work', async (context) => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  const first = await fields(await get(`/api/runs/${id}`))
+  assert.equal(first.state, 'completed')
+  assert.deepEqual(first.events.map(({ sequence }) => sequence), first.events.map((_, index) => index + 1))
+  const last = first.events.at(-1)
+  assert.ok(last)
+  assert.equal(last.kind, 'terminal')
+  assert.deepEqual((await fields(await get(`/api/runs/${id}?after=${last.sequence - 1}`))).events, [last])
+  assert.deepEqual((await fields(await get(`/api/runs/${id}?after=${last.sequence}`))).events, [])
+  assert.equal((await fields(await post(`/api/runs/${id}/stop`))).state, 'completed')
+  const directory = await fields(await get('/api/profiles'))
+  assert.equal(directory.profiles.find((profile) => profile.id === 'gauge')?.scores.expedited?.score, 54)
+  const reset = await fields(await post('/api/reset', '{}'))
+  assert.equal(reset.profiles.find((profile) => profile.id === 'gauge')?.scores.expedited?.score, 50)
+  assert.match((await fields(await get(`/api/runs/${id}`), 404)).error, /expired/i)
+})
+
+test('the desk rejects overlapping starts and resets, and stop is idempotent', async (context) => {
+  const { get, post } = await openDesk(context, pausedClock)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  assert.equal((await fields(await get('/api/profiles'))).activeRunId, id)
+  await fields(await post('/api/runs', '{"scenario":"reviews"}'), 409)
+  await fields(await post('/api/reset'), 409)
+  const stopped = await fields(await post(`/api/runs/${id}/stop`))
+  assert.equal(stopped.state, 'stopped')
+  assert.equal(stopped.events.filter(({ kind }) => kind === 'terminal').length, 1)
+  assert.deepEqual(await fields(await post(`/api/runs/${id}/stop`)), stopped)
+  assert.equal((await fields(await post('/api/reset'))).activeRunId, null)
+})
+
+test('challenge profiles are scoped to their run and the desk retains only 30 finished jobs', async (context) => {
+  const { get, post } = await openDesk(context)
+  const { id } = await fields(await post('/api/runs', '{"scenario":"impersonation"}'), 202)
+  const challenge = await fields(await get(`/api/runs/${id}`))
+  assert.equal(challenge.state, 'rejected')
+  assert.equal(challenge.profiles.find((profile) => profile.id === 'mask')?.scores.expedited?.score, 40)
+  const baseline = await fields(await get('/api/profiles'))
+  assert.equal(baseline.profiles.some((profile) => profile.id === 'mask'), false)
+  for (let count = 0; count < 30; count += 1) {
+    await fields(await post('/api/runs', '{"scenario":"reviews"}'), 202)
+  }
+  assert.match((await fields(await get(`/api/runs/${id}`), 404)).error, /expired/i)
+  assert.equal((await fields(await get('/api/runs/run-2'))).state, 'rejected')
+})

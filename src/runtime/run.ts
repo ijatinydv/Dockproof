@@ -55,11 +55,13 @@ export interface AuditSessionOptions {
   readonly clock?: RunClock
   readonly checker?: InvoiceChecker
   readonly pricingChallenges?: readonly PricingChallenge[]
+  readonly createRunId?: () => string
 }
 
 export interface AuditSession {
   readonly start: (input: InvoiceCase) => RunHandle
   readonly getReputation: (actorId: string, skill: Skill) => SkillReputation
+  readonly listProfiles: () => readonly Profile[]
 }
 
 interface Contribution {
@@ -259,7 +261,7 @@ const eventLoopClock: RunClock = {
 }
 
 export function createAuditSession(options: AuditSessionOptions = {}): AuditSession {
-  const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice, pricingChallenges = [] } = options
+  const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice, pricingChallenges = [], createRunId } = options
   const model = trainServiceClassifier(trainingNotes)
   let reputation = createReputationState()
   let nextRun = 1
@@ -267,7 +269,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
 
   function start(input: InvoiceCase): RunHandle {
     if (active !== undefined) throw new Error('An audit is already active')
-    const id = `run-${nextRun++}`
+    const id = createRunId?.() ?? `run-${nextRun++}`
     const run: Run = {
       id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
       events: createRunEventLog(id), contributions: [], pricingChallenges: structuredClone(pricingChallenges), step: 'created',
@@ -332,5 +334,9 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     }
   }
 
-  return { start, getReputation: (actorId, skill) => ({ ...getSkillReputation(reputation.scores, actorId, skill) }) }
+  return {
+    start,
+    getReputation: (actorId, skill) => ({ ...getSkillReputation(reputation.scores, actorId, skill) }),
+    listProfiles: () => structuredClone([...profiles.values()]),
+  }
 }
