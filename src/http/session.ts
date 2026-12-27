@@ -1,4 +1,5 @@
-import { dp104 } from '../../fixtures/invoices.ts'
+import { dp104, invoices } from '../../fixtures/invoices.ts'
+import type { InvoiceCase } from '../audit/invoice.ts'
 import type { Profile, Skill } from '../network/profiles.ts'
 import type { SkillReputation } from '../network/reputation.ts'
 import { startReplay, summarizeComparison } from '../runtime/replay.ts'
@@ -37,6 +38,7 @@ interface StoredRun {
 }
 
 interface DeskView {
+  readonly invoices: readonly InvoiceCase[]
   readonly invoice: typeof dp104
   readonly profiles: readonly ProfileView[]
   readonly activeRunId: string | null
@@ -55,7 +57,7 @@ export class DeskError extends Error {
 
 interface DeskSession {
   readonly inspect: () => DeskView
-  readonly start: (key: string) => { readonly id: string }
+  readonly start: (key: string, invoiceId?: string) => { readonly id: string }
   readonly replay: (id: string) => { readonly id: string }
   readonly poll: (id: string, after: number) => RunView
   readonly stop: (id: string) => RunView
@@ -98,6 +100,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
 
   function inspect(): DeskView {
     return {
+      invoices,
       invoice: dp104,
       profiles: viewProfiles(clean),
       activeRunId,
@@ -133,7 +136,9 @@ export function createDeskSession(clock: RunClock): DeskSession {
 
   return {
     inspect,
-    start(key) {
+    start(key, invoiceId) {
+      const invoice = invoiceId === undefined ? dp104 : invoices.find(item => item.evidence.invoice.id === invoiceId)
+      if (!invoice || (invoiceId !== undefined && key !== 'clean')) throw new DeskError(400, 'Invalid invoice selection.')
       if (!scenarioKeys.includes(key)) throw new DeskError(400, 'Unknown scenario.')
       if (activeRunId !== null) throw new DeskError(409, 'An audit is already active.')
       const scenario = key === 'clean' ? undefined : createScenario(key, runtimeOptions)
@@ -142,7 +147,7 @@ export function createDeskSession(clock: RunClock): DeskSession {
       const startingScores = subjects.map(({ actorId, skill }) => ({
         actorId, skill, before: session.getReputation(actorId, skill).score,
       }))
-      const handle = session.start(scenario?.input ?? dp104)
+      const handle = session.start(scenario?.input ?? invoice)
       return register({ key, handle, session, subjects, startingScores })
     },
     replay(id) {

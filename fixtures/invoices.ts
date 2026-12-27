@@ -29,3 +29,5 @@ export const missingSource: InvoiceCase = {
   ...partialInvoice,
   evidence: { ...partialInvoice.evidence, serviceRecord: null },
 }
+
+export const invoices = [dp104, exactBill, underbill, missingSource] as const

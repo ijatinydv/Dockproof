@@ -59,6 +59,7 @@ export interface AuditSessionOptions {
   readonly pricingChallenges?: readonly PricingChallenge[]
   readonly createRunId?: () => string
   readonly startingScores?: ReputationScores
+  readonly startingOutcomes?: ReadonlySet<string>
   readonly excludedCheckerId?: string
 }
 
@@ -69,6 +70,7 @@ export interface ReplaySnapshot {
   readonly input: InvoiceCase
   readonly profiles: ProfileDirectory
   readonly scores: ReputationScores
+  readonly outcomes: ReadonlySet<string>
   readonly pricingChallenges: readonly PricingChallenge[]
   readonly checker: InvoiceChecker
 }
@@ -89,6 +91,7 @@ interface Run {
   readonly input: InvoiceCase
   readonly profiles: ProfileDirectory
   readonly startingScores: ReputationScores
+  readonly startingOutcomes: ReadonlySet<string>
   readonly events: RunEventLog
   readonly contributions: Contribution[]
   readonly pricingChallenges: readonly PricingChallenge[]
@@ -100,7 +103,7 @@ interface Run {
 
 type RecordScore = (contribution: Contribution, kind: Exclude<AuthenticatedOutcome['kind'], 'neutral'>) => void
 
-export const auditPolicyVersion = '1'
+export const auditPolicyVersion = '2'
 const dispatcherId = 'piper'
 
 function replayChecker(run: Run): string | undefined {
@@ -293,6 +296,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
   if (options.startingScores !== undefined) {
     reputation = { ...reputation, scores: structuredClone(options.startingScores) }
   }
+  if (options.startingOutcomes) reputation = { ...reputation, consumedOutcomes: new Set(options.startingOutcomes) }
   let nextRun = 1
   let active: Run | undefined
 
@@ -301,6 +305,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     const id = createRunId?.() ?? `run-${nextRun++}`
     const run: Run = {
       id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
+      startingOutcomes: reputation.consumedOutcomes,
       events: createRunEventLog(id), contributions: [], pricingChallenges: structuredClone(pricingChallenges),
       excludedCheckerId: options.excludedCheckerId, step: 'created',
     }
@@ -310,7 +315,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     const completion = new Promise<RunSnapshot>((resolve) => { resolveCompletion = resolve })
     const recordScore: RecordScore = ({ assignment, evidenceReferences }, kind) => {
       const { actorId, runId, stepId, skill } = assignment
-      const outcome = { kind, actorId, runId, stepId, skill }
+      const outcome = { kind, actorId, runId, stepId, skill, taskId: run.input.evidence.invoice.id }
       const update = applyReputationOutcome(reputation, outcome)
       if (update.kind === 'neutral') return
       run.events.append({
@@ -362,6 +367,7 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
         return {
           parentRunId: run.id, policyVersion: auditPolicyVersion, originalCheckerId, checker,
           input: structuredClone(run.input), profiles: structuredClone(run.profiles),
+          outcomes: new Set(run.startingOutcomes),
           scores: structuredClone(run.startingScores), pricingChallenges: structuredClone(run.pricingChallenges),
         }
       },

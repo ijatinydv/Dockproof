@@ -96,10 +96,12 @@ export function createDeskServer(clock: RunClock = deskClock): Server {
         if (request.headers.origin !== origin) throw new DeskError(403, 'Use a same-origin desk command.')
         if (pathname === '/api/runs') {
           const command = await readCommand(request)
-          if (Object.keys(command).length !== 1 || typeof command.scenario !== 'string') {
+          if (Object.keys(command).some(key => key !== 'scenario' && key !== 'invoiceId')
+            || typeof command.scenario !== 'string'
+            || (command.invoiceId !== undefined && typeof command.invoiceId !== 'string')) {
             throw new DeskError(400, 'Supply one scenario key.')
           }
-          return sendJson(response, 202, desk.start(command.scenario))
+          return sendJson(response, 202, desk.start(command.scenario, command.invoiceId))
         }
         if (pathname === '/api/reset' || stopId !== undefined || replayId !== undefined) {
           if (Object.keys(await readCommand(request)).length !== 0) {

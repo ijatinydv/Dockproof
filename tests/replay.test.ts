@@ -117,7 +117,7 @@ test('repeated comparisons start from the same pre-run scores after later normal
   const original = await handle.completion
   await session.start(dp104).completion
   const liveGauge = session.getReputation('gauge', 'expedited')
-  assert.deepEqual(liveGauge, { score: 62, verifiedCompletions: 3 })
+  assert.deepEqual(liveGauge, { score: 54, verifiedCompletions: 1 })
 
   const first = startReplay(handle.captureReplay())
   const second = startReplay(handle.captureReplay())
@@ -131,9 +131,8 @@ test('repeated comparisons start from the same pre-run scores after later normal
     assert.equal(comparison.discovery?.kind, 'selected')
     assert.equal(comparison.discovery.winner.id, 'spare')
     assert.equal(comparison.discovery.exclusions.find(({ id }) => id === 'gauge')?.score, 54)
-    assert.deepEqual(comparison.scores.map(({ actorId, before, after }) => [actorId, before, after]), [
-      ['piper', 54, 58], ['spare', 50, 54], ['folio', 54, 58],
-    ])
+    assert.deepEqual(comparison.scores, [])
+    assert.equal(result.events.filter(e => e.kind === 'reputation' && e.decision === 'duplicate').length, 3)
   }
   assert.equal(startReplay(first.handle.captureReplay()).kind, 'unavailable')
   assert.equal(session.getReputation('spare', 'expedited').score, 50)

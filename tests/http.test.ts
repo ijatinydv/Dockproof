@@ -121,7 +121,7 @@ test('a finished audit keeps its recorded profile scores after a later audit', a
   const finished = await fields(await get(route))
   assert.equal(finished.profiles.find(({ id }) => id === 'gauge')?.scores.expedited?.score, 54)
 
-  await fields(await post('/api/runs', '{"scenario":"clean"}'), 202)
+  await fields(await post('/api/runs', '{"scenario":"clean","invoiceId":"DP-105"}'), 202)
   const liveDirectory = await fields(await get('/api/profiles'))
   assert.equal(liveDirectory.profiles.find(({ id }) => id === 'gauge')?.scores.expedited?.score, 58)
 

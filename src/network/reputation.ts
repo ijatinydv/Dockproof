@@ -13,6 +13,7 @@ export interface ReputationState {
 }
 
 interface OutcomeContext {
+  readonly taskId?: string
   readonly runId: string
   readonly stepId: string
   readonly actorId: string
@@ -74,7 +75,9 @@ export function applyReputationOutcome(
   }
 
   const key = outcomeKey(outcome)
-  if (state.consumedOutcomes.has(key)) {
+  const credit = outcome.kind === 'verified-at-completion' && outcome.taskId
+    ? JSON.stringify(['credit', outcome.taskId, outcome.stepId]) : undefined
+  if (state.consumedOutcomes.has(key) || (credit && state.consumedOutcomes.has(credit))) {
     return { kind: 'duplicate', state, before, after: before, scoreChange: 0 }
   }
 
@@ -88,6 +91,7 @@ export function applyReputationOutcome(
   scores.set(actorId, actorScores)
   const consumedOutcomes = new Set(state.consumedOutcomes)
   consumedOutcomes.add(key)
+  if (credit) consumedOutcomes.add(credit)
 
   return {
     kind: 'applied',

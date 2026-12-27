@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { dp104, missingSource, underbill } from '../fixtures/invoices.ts'
+import { dp104, exactBill, missingSource, underbill } from '../fixtures/invoices.ts'
 import { checkInvoice } from '../src/agents/checker.ts'
 import { createAuditSession } from '../src/runtime/run.ts'
 
@@ -34,10 +34,10 @@ test('a clean audit gates both discovery requests, verifies the draft and reward
   assert.deepEqual(session.getReputation('gauge', 'standard'), { score: 50, verifiedCompletions: 0 })
 })
 
-test('a subsequent audit sees the session scores and earns its own rewards', async () => {
+test('a distinct invoice sees the session scores and earns its own rewards', async () => {
   const session = createAuditSession()
   await session.start(dp104).completion
-  const second = await session.start(dp104).completion
+  const second = await session.start(exactBill).completion
   const selection = second.events.find((event) => event.kind === 'discovery')
   assert.equal(selection?.decision.kind, 'selected')
   assert.equal(selection.decision.winner.score, 54)
@@ -72,4 +72,16 @@ test('a checker changing its local rate cannot change the verifier or replay evi
   assert.equal(snapshot?.input.evidence.tariff?.expedited.baseCents, 40_000)
   assert.equal(snapshot?.profiles.get('gauge')?.displayName, 'Gauge')
   assert.equal(session.getReputation('gauge', 'expedited').score, 35)
+})
+
+test('thirteen runs of the same invoice produce one credit per contribution', async () => {
+  const session = createAuditSession()
+  await session.start(dp104).completion
+  for (let i = 0; i < 12; i++) {
+    const report = await session.start(structuredClone(dp104)).completion
+    assert.equal(report.state, 'completed')
+    assert.deepEqual(report.events.filter(e => e.kind === 'reputation').map(e => e.decision),
+      ['duplicate', 'duplicate', 'duplicate'])
+  }
+  assert.deepEqual(session.getReputation('gauge', 'expedited'), { score: 54, verifiedCompletions: 1 })
 })

@@ -46,6 +46,7 @@ export function startReplay(
     createRunId: options.createRunId ?? (() => `replay-${randomUUID()}`),
     profiles: captured.profiles,
     startingScores: captured.scores,
+    startingOutcomes: captured.outcomes,
     excludedCheckerId: captured.originalCheckerId,
     checker: captured.checker,
     pricingChallenges: captured.pricingChallenges,
