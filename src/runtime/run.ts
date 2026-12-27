@@ -29,6 +29,7 @@ export interface RunSnapshot {
   readonly invoiceId: string
   readonly policyVersion: string
   readonly state: ActiveStep | TerminalState
+  readonly replayEligible: boolean
   readonly events: readonly RunEvent[]
   readonly result?: RunResult
 }
@@ -37,6 +38,7 @@ export interface RunHandle {
   readonly inspect: () => RunSnapshot
   readonly stop: () => RunSnapshot
   readonly completion: Promise<RunSnapshot>
+  readonly captureReplay: () => ReplaySnapshot | undefined
 }
 
 export interface RunClock {
@@ -56,6 +58,19 @@ export interface AuditSessionOptions {
   readonly checker?: InvoiceChecker
   readonly pricingChallenges?: readonly PricingChallenge[]
   readonly createRunId?: () => string
+  readonly startingScores?: ReputationScores
+  readonly excludedCheckerId?: string
+}
+
+export interface ReplaySnapshot {
+  readonly parentRunId: string
+  readonly policyVersion: string
+  readonly originalCheckerId: string
+  readonly input: InvoiceCase
+  readonly profiles: ProfileDirectory
+  readonly scores: ReputationScores
+  readonly pricingChallenges: readonly PricingChallenge[]
+  readonly checker: InvoiceChecker
 }
 
 export interface AuditSession {
@@ -77,21 +92,29 @@ interface Run {
   readonly events: RunEventLog
   readonly contributions: Contribution[]
   readonly pricingChallenges: readonly PricingChallenge[]
+  readonly excludedCheckerId?: string
+  checkerId?: string
   step: ActiveStep
   result?: RunResult
 }
 
 type RecordScore = (contribution: Contribution, kind: Exclude<AuthenticatedOutcome['kind'], 'neutral'>) => void
 
-const policyVersion = '1'
+export const auditPolicyVersion = '1'
 const dispatcherId = 'piper'
+
+function replayChecker(run: Run): string | undefined {
+  if (run.result === undefined || run.result.state === 'stopped' || run.excludedCheckerId !== undefined) return
+  return run.checkerId
+}
 
 function snapshot(run: Run): RunSnapshot {
   return {
     id: run.id,
     invoiceId: run.input.evidence.invoice.id,
-    policyVersion,
+    policyVersion: auditPolicyVersion,
     state: run.result?.state ?? run.step,
+    replayEligible: replayChecker(run) !== undefined,
     events: run.events.read(),
     result: structuredClone(run.result),
   }
@@ -179,9 +202,12 @@ async function* audit(
   if (request.requesterId !== dispatcherId || request.skill !== service || request.requiredAction !== 'check-rate') {
     return { state: 'rejected', reason: 'wrong-checker-request' }
   }
-  const checkers = discover(run.profiles, run.startingScores, request)
+  const checkers = discover(run.profiles, run.startingScores, request, run.excludedCheckerId)
   run.events.append({ kind: 'discovery', stepId: 'finding-checker', request, decision: checkers })
-  if (checkers.kind === 'no-match') return { state: 'failed', reason: 'no-checker' }
+  if (checkers.kind === 'no-match') {
+    return { state: 'failed', reason: run.excludedCheckerId === undefined ? 'no-checker' : 'no-alternative-checker' }
+  }
+  run.checkerId = checkers.winner.id
 
   yield 'pricing'
   const evidence = run.input.evidence
@@ -264,6 +290,9 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
   const { profiles = demoProfiles, clock = eventLoopClock, checker = checkInvoice, pricingChallenges = [], createRunId } = options
   const model = trainServiceClassifier(trainingNotes)
   let reputation = createReputationState()
+  if (options.startingScores !== undefined) {
+    reputation = { ...reputation, scores: structuredClone(options.startingScores) }
+  }
   let nextRun = 1
   let active: Run | undefined
 
@@ -272,7 +301,8 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     const id = createRunId?.() ?? `run-${nextRun++}`
     const run: Run = {
       id, input: structuredClone(input), profiles: structuredClone(profiles), startingScores: reputation.scores,
-      events: createRunEventLog(id), contributions: [], pricingChallenges: structuredClone(pricingChallenges), step: 'created',
+      events: createRunEventLog(id), contributions: [], pricingChallenges: structuredClone(pricingChallenges),
+      excludedCheckerId: options.excludedCheckerId, step: 'created',
     }
     active = run
     const controller = new AbortController()
@@ -326,6 +356,15 @@ export function createAuditSession(options: AuditSessionOptions = {}): AuditSess
     void drive()
     return {
       inspect: () => snapshot(run),
+      captureReplay: () => {
+        const originalCheckerId = replayChecker(run)
+        if (originalCheckerId === undefined) return
+        return {
+          parentRunId: run.id, policyVersion: auditPolicyVersion, originalCheckerId, checker,
+          input: structuredClone(run.input), profiles: structuredClone(run.profiles),
+          scores: structuredClone(run.startingScores), pricingChallenges: structuredClone(run.pricingChallenges),
+        }
+      },
       stop: () => {
         finish({ state: 'stopped', reason: 'operator-stop' })
         return snapshot(run)

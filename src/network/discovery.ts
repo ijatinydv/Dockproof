@@ -15,6 +15,7 @@ export interface Candidate extends SkillReputation {
 
 export type ExclusionReason =
   | 'disabled' | 'self' | 'same-owner' | 'wrong-skill' | 'permission-denied' | 'below-floor'
+  | 'original-checker'
 
 interface Exclusion extends Candidate {
   readonly reason: ExclusionReason
@@ -56,6 +57,7 @@ export function discover(
   directory: ProfileDirectory,
   scores: ReputationScores,
   request: DiscoveryRequest,
+  excludedCheckerId?: string,
 ): DiscoveryDecision {
   const requester = getProfile(directory, request.requesterId)
   const candidates: Candidate[] = []
@@ -64,7 +66,8 @@ export function discover(
   for (const profile of directory.values()) {
     const trust = getSkillReputation(scores, profile.id, request.skill)
     const candidate = { id: profile.id, ...trust }
-    const reason = exclusionReason(profile, requester, request, trust.score)
+    const reason = profile.id === excludedCheckerId ? 'original-checker'
+      : exclusionReason(profile, requester, request, trust.score)
     if (reason === undefined) {
       candidates.push(candidate)
     } else {
